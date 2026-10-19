@@ -39,6 +39,8 @@ NET=1 pnpm test   # + network-gated integration tests
 
 `GET /api/crp-timings/graph` returns `image/png` for `openshift/console`. It uses the same timing statistics and graph definitions as the dashboard. Images render on the server using ECharts SVG rendering and sharp, with no browser required.
 
+Each timing graph has a **Share** button that copies its PNG API URL. Trend links preserve the selected jobs, time window, metric, and missing-run filter. Repeated-load links preserve the exact job, PR, build, retry, and metric. In “All branches” mode, trend links include a `job` parameter for each branch's job.
+
 Export the mean-duration trend for a job:
 
 ```sh
@@ -62,7 +64,7 @@ curl --fail --get 'http://localhost:3000/api/crp-timings/graph' \
 
 | Parameter | Default | Meaning |
 |---|---|---|
-| `job` | Required | Full Console Prow job name, validated against the catalog |
+| `job` | Required | Full Console Prow job name, validated against the catalog; repeat for combined trends (up to 64 jobs) |
 | `view` | `trend` | `trend` or `loads`; loads without a build selects the newest run with timings in the window |
 | `days` | `14` | Run window, 1–90 days; up to 32 history pages and the newest 512 runs |
 | `metric` | `sum` | Exact timing name, e.g. `LoadingBox:DashboardsPage` |

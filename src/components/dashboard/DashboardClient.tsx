@@ -157,6 +157,15 @@ export function DashboardClient() {
     ? (jobs.find((j) => j.name === selectedJobName) ?? null)
     : null;
 
+  const jobsToAnalyze = useMemo(() => {
+    if (!selectedJob) return [];
+    return selectedBranch === AGGREGATE_BRANCH
+      ? branches.flatMap((branch) =>
+          branch.jobs.filter((job) => job.suffix === selectedJob.suffix),
+        )
+      : [selectedJob];
+  }, [selectedJob, selectedBranch, branches]);
+
   const availabilityKey = `${selectedRepo.repo}:${selectedBranch}:${selectedJobName}`;
   const [crpAvailability, setCrpAvailability] = useState({
     key: "",
@@ -184,11 +193,8 @@ export function DashboardClient() {
 
         if (selectedBranch === AGGREGATE_BRANCH) {
           // Fetch runs for every branch's version of this job suffix in parallel
-          const branchJobs = branches.flatMap((b) =>
-            b.jobs.filter((j) => j.suffix === selectedJob.suffix),
-          );
           const results = await Promise.all(
-            branchJobs.map((bj) =>
+            jobsToAnalyze.map((bj) =>
               getBuilds(
                 `/api/runs?job=${encodeURIComponent(bj.name)}&days=${windowDays}&repo=${encodeURIComponent(selectedRepo.repo)}${force ? "&force=1" : ""}`,
                 controller.signal,
@@ -243,7 +249,7 @@ export function DashboardClient() {
     [
       selectedJob,
       selectedBranch,
-      branches,
+      jobsToAnalyze,
       windowDays,
       selectedRepo,
       run,
@@ -439,7 +445,11 @@ export function DashboardClient() {
                 )}
 
               {isTimings && timingAnalysis && (
-                <CrpTimingsView analysis={timingAnalysis} />
+                <CrpTimingsView
+                  analysis={timingAnalysis}
+                  jobNames={jobsToAnalyze.map((job) => job.name)}
+                  windowDays={windowDays}
+                />
               )}
 
               {!isTimings && analysis && (

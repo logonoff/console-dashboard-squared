@@ -8,6 +8,7 @@ import {
   Alert,
   Card,
   CardBody,
+  CardHeader,
   CardTitle,
   Checkbox,
   EmptyState,
@@ -40,6 +41,7 @@ import {
 import { summarizeTiming, timingDuration } from "@/lib/ci/crpTimings";
 import type { CrpTimingAnalysis } from "@/lib/ci/types";
 import styles from "./crpTimings.module.css";
+import { ShareGraphButton } from "./ShareGraphButton";
 
 registerCharts([
   LineChart,
@@ -83,7 +85,15 @@ function TimingChart({
   );
 }
 
-export function CrpTimingsView({ analysis }: { analysis: CrpTimingAnalysis }) {
+export function CrpTimingsView({
+  analysis,
+  jobNames,
+  windowDays,
+}: {
+  analysis: CrpTimingAnalysis;
+  jobNames: string[];
+  windowDays: number;
+}) {
   const [metric, setMetric] = useState("sum");
   const [hideRunsWithoutTimings, setHideRunsWithoutTimings] = useState(false);
   const [selectedBuildId, setSelectedBuildId] = useState("");
@@ -129,6 +139,32 @@ export function CrpTimingsView({ analysis }: { analysis: CrpTimingAnalysis }) {
     () => crpLoadOption(attempt, activeMetric),
     [attempt, activeMetric],
   );
+
+  const trendParams = new URLSearchParams({
+    view: "trend",
+    days: String(windowDays),
+    metric: activeMetric,
+    hideWithoutTimings: hideRunsWithoutTimings ? "1" : "0",
+  });
+  for (const job of jobNames) trendParams.append("job", job);
+  const trendPath =
+    jobNames.length && trendRows.some((row) => row.stats !== null)
+      ? `/api/crp-timings/graph?${trendParams}`
+      : null;
+  const pr =
+    selected?.build.prNumber?.toString() ??
+    selected?.build.objectPrefix.split("/")[3];
+  const loadPath =
+    selected && attempt && summary && pr
+      ? `/api/crp-timings/graph?${new URLSearchParams({
+          view: "loads",
+          job: selected.build.jobName,
+          metric: activeMetric,
+          pr,
+          buildId: selected.build.id,
+          retry: String(attempt.retry),
+        })}`
+      : null;
 
   return (
     <div className={styles.view}>
@@ -191,7 +227,20 @@ export function CrpTimingsView({ analysis }: { analysis: CrpTimingAnalysis }) {
             </FormSelect>
           </FormGroup>
           <Card>
-            <CardTitle>Mean duration across runs</CardTitle>
+            <CardHeader
+              hasWrap
+              actions={{
+                hasNoOffset: true,
+                actions: (
+                  <ShareGraphButton
+                    path={trendPath}
+                    label="Share mean duration graph"
+                  />
+                ),
+              }}
+            >
+              <CardTitle>Mean duration across runs</CardTitle>
+            </CardHeader>
             <CardBody>
               <Checkbox
                 id="crp-hide-runs-without-timings"
@@ -217,7 +266,20 @@ export function CrpTimingsView({ analysis }: { analysis: CrpTimingAnalysis }) {
             </CardBody>
           </Card>
           <Card>
-            <CardTitle>Repeated loads</CardTitle>
+            <CardHeader
+              hasWrap
+              actions={{
+                hasNoOffset: true,
+                actions: (
+                  <ShareGraphButton
+                    path={loadPath}
+                    label="Share repeated loads graph"
+                  />
+                ),
+              }}
+            >
+              <CardTitle>Repeated loads</CardTitle>
+            </CardHeader>
             <CardBody>
               <div className={styles.selectors}>
                 <FormGroup label="Run" fieldId="crp-run">

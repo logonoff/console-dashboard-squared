@@ -174,6 +174,63 @@ describe("CRP graph PNG API", () => {
     expect(fetchCrpTimings).not.toHaveBeenCalled();
   });
 
+  it("combines repeated job parameters for all-branch share URLs", async () => {
+    const releaseJob = job.replace("-main-", "-release-5.1-");
+    const releaseBuild = {
+      ...build,
+      id: "2110003893407584257",
+      jobName: releaseJob,
+      objectPrefix: `pr-logs/pull/openshift_console/17379/${releaseJob}/2110003893407584257/`,
+    };
+    vi.mocked(fetchCatalog).mockResolvedValue([
+      {
+        id: "main",
+        jobs: [job, releaseJob].map((name) => ({
+          name,
+          branch: "main",
+          suffix: "e2e-gcp-console",
+          lastRunIso: null,
+        })),
+      },
+    ]);
+    vi.mocked(fetchBuildsInWindow).mockImplementation(async ({ jobName }) => ({
+      builds: [jobName === job ? build : releaseBuild],
+      pagesFetched: 1,
+      truncated: false,
+    }));
+    vi.mocked(fetchCrpTimings).mockImplementation(async (requested) => ({
+      ...result,
+      buildId: requested.id,
+    }));
+    const url = new URL(request().url);
+    url.searchParams.append("job", releaseJob);
+    const response = await GET(new Request(url));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Type")).toBe("image/png");
+    expect(response.headers.get("X-CI-Runs-Analyzed")).toBe("2");
+    expect(fetchBuildsInWindow).toHaveBeenCalledTimes(2);
+    expect(fetchCrpTimings).toHaveBeenCalledWith(
+      expect.objectContaining({ id: releaseBuild.id }),
+    );
+  });
+
+  it("deduplicates repeated jobs and validates every shared job", async () => {
+    const url = new URL(request().url);
+    url.searchParams.append("job", job);
+    expect((await GET(new Request(url))).status).toBe(200);
+    expect(fetchBuildsInWindow).toHaveBeenCalledOnce();
+    url.searchParams.append("job", job.replace("-main-", "-release-5.1-"));
+    expect((await GET(new Request(url))).status).toBe(400);
+    expect(fetchBuildsInWindow).toHaveBeenCalledOnce();
+  });
+
+  it("requires a single job for a repeated-load graph", async () => {
+    const url = new URL(request({ view: "loads" }).url);
+    url.searchParams.append("job", job.replace("-main-", "-release-5.1-"));
+    expect((await GET(new Request(url))).status).toBe(400);
+    expect(fetchCatalog).not.toHaveBeenCalled();
+  });
+
   it("renders a PNG and labels truncation when the larger page cap is reached", async () => {
     vi.mocked(fetchBuildsInWindow).mockResolvedValue({
       builds: [build],

@@ -32,3 +32,11 @@
   overflow-x: auto;
   margin-top: 12px;
 }
+
+.shareAction {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}

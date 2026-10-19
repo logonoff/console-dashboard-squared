@@ -111,12 +111,19 @@ export async function GET(req: Request) {
         "CRP graphs are only available for openshift/console",
         400,
       );
-    const job = params.get("job") ?? "";
-    if (!jobNameRE(repo).test(job))
+    const jobs = [...new Set(params.getAll("job"))];
+    if (
+      !jobs.length ||
+      jobs.length > 64 ||
+      jobs.some((job) => !jobNameRE(repo).test(job))
+    )
       throw new GraphError("Invalid Console job", 400);
+    const job = jobs[0];
     const view = params.get("view") ?? "trend";
     if (view !== "trend" && view !== "loads")
       throw new GraphError("view must be trend or loads", 400);
+    if (view === "loads" && jobs.length !== 1)
+      throw new GraphError("Repeated-load graphs require exactly one job", 400);
     const metric = params.get("metric") ?? "sum";
     if (!metric.trim() || metric.length > 500)
       throw new GraphError("Invalid timing metric", 400);
@@ -149,10 +156,13 @@ export async function GET(req: Request) {
       TTL.CATALOG,
       () => fetchCatalog(repo),
     );
-    if (
-      !catalog.some((branch) => branch.jobs.some((entry) => entry.name === job))
-    )
-      throw new GraphError(`Unknown job: ${job}`, 400);
+    const knownJobs = new Set(
+      catalog.flatMap((branch) => branch.jobs.map((entry) => entry.name)),
+    );
+    for (const name of jobs) {
+      if (!knownJobs.has(name))
+        throw new GraphError(`Unknown job: ${name}`, 400);
+    }
     let builds: Build[];
     let historyTruncated = false;
     if (id !== null && pr !== null) {
@@ -160,34 +170,45 @@ export async function GET(req: Request) {
     } else {
       const cutoffMs = Date.now() - days * 86400000;
       const bucket = hourBucket(cutoffMs);
-      // Reuse complete dashboard history, but not its eight-page partial cache.
-      const cachedRuns = force
-        ? undefined
-        : await cache.get<Awaited<ReturnType<typeof fetchBuildsInWindow>>>(
-            keys.runs(job, days, bucket),
-          );
-      const runs =
-        cachedRuns && !cachedRuns.truncated
-          ? cachedRuns
-          : await cache.getOrLoad(
-              keys.graphRuns(job, days, bucket),
-              TTL.RUNS,
-              () =>
-                fetchBuildsInWindow({
-                  jobName: job,
-                  cutoffMs,
-                  maxPages: GRAPH_MAX_PAGES,
-                }),
-              { force },
-            );
-      historyTruncated = runs.truncated || runs.builds.length > GRAPH_MAX_RUNS;
-      builds = runs.builds
+      const histories = await pool(
+        jobs.map((name) => async () => {
+          // Reuse complete dashboard history, but not its eight-page partial cache.
+          const cachedRuns = force
+            ? undefined
+            : await cache.get<Awaited<ReturnType<typeof fetchBuildsInWindow>>>(
+                keys.runs(name, days, bucket),
+              );
+          const runs =
+            cachedRuns && !cachedRuns.truncated
+              ? cachedRuns
+              : await cache.getOrLoad(
+                  keys.graphRuns(name, days, bucket),
+                  TTL.RUNS,
+                  () =>
+                    fetchBuildsInWindow({
+                      jobName: name,
+                      cutoffMs,
+                      maxPages: GRAPH_MAX_PAGES,
+                    }),
+                  { force },
+                );
+          return {
+            ...runs,
+            builds: runs.builds.map((build) => ({
+              ...build,
+              ...parseCrpBuild(build, name),
+            })),
+          };
+        }),
+        4,
+      );
+      const combined = histories.flatMap((history) => history.builds);
+      historyTruncated =
+        histories.some((history) => history.truncated) ||
+        combined.length > GRAPH_MAX_RUNS;
+      builds = combined
         .toSorted((a, b) => b.startedMs - a.startedMs)
-        .slice(0, GRAPH_MAX_RUNS)
-        .map((build) => ({
-          ...build,
-          ...parseCrpBuild(build, job),
-        }));
+        .slice(0, GRAPH_MAX_RUNS);
     }
     const results = await pool(
       builds.map((build) => () => loadCrpTimings(build, force)),
@@ -237,7 +258,7 @@ export async function GET(req: Request) {
       width,
       height,
       title,
-      subtitle: `${metric}\n${job}\n${context}`,
+      subtitle: `${metric}\n${jobs.length === 1 ? job : `${jobs.length} Console jobs`}\n${context}`,
     });
     return new Response(png, {
       headers: {
