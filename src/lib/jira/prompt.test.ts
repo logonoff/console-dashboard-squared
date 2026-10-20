@@ -4,12 +4,14 @@ import { REPOSITORIES } from "@/lib/ci/repository";
 import type {
   Build,
   BuildId,
+  CaseResult,
   JobRef,
   QeAgentRunArtifacts,
   RunResult,
+  SuiteOrigin,
   SuiteResult,
 } from "@/lib/ci/types";
-import { generateBulkTriagePrompt } from "./bulkPrompt";
+import { actionableSuites, generateBulkTriagePrompt } from "./bulkPrompt";
 import { generateBugPrompt } from "./prompt";
 
 const repo = REPOSITORIES["openshift/console"];
@@ -28,23 +30,24 @@ const devVersion = {
 
 const SUITE = "dev-console/cluster-customization.spec.ts";
 
-const builds: Build[] = [
-  {
-    id: "2112292663146319872" as BuildId,
-    jobName: job.name,
-    result: "FAILURE",
-    startedIso: "2026-10-19T00:00:00Z",
-    startedMs: 1,
-    durationMs: 1000,
-    prNumber: 17377,
-    prTitle: null,
-    prAuthor: null,
-    baseRef: "main",
-    objectPrefix:
-      "pr-logs/pull/openshift_console/17377/pull-ci-openshift-console-main-e2e-gcp-console/2112292663146319872/",
-    spyglassUrl: "https://prow.ci.openshift.org/view/gs/x",
-  },
-];
+// Three builds across two PRs (PR 17377 ran twice) — enough appearances and
+// unhealthy PRs that the main suite is not filtered as low-sample.
+const PR_NUMBERS = [17377, 17377, 17378];
+
+const builds: Build[] = PR_NUMBERS.map((prNumber, i) => ({
+  id: `211229266314631987${i}` as BuildId,
+  jobName: job.name,
+  result: "FAILURE",
+  startedIso: `2026-10-19T0${i}:00:00Z`,
+  startedMs: i + 1,
+  durationMs: 1000,
+  prNumber,
+  prTitle: null,
+  prAuthor: null,
+  baseRef: "main",
+  objectPrefix: `pr-logs/pull/openshift_console/${prNumber}/pull-ci-openshift-console-main-e2e-gcp-console/211229266314631987${i}/`,
+  spyglassUrl: "https://prow.ci.openshift.org/view/gs/x",
+}));
 
 const suite: SuiteResult = {
   name: SUITE,
@@ -97,17 +100,15 @@ const qeAgent: QeAgentRunArtifacts = {
   analysisMd: "# analysis",
 };
 
-const runs: RunResult[] = [
-  {
-    buildId: builds[0].id,
-    startedIso: builds[0].startedIso,
-    prowResult: "FAILURE",
-    status: "analyzed",
-    sourcePaths: ["junit-playwright.xml"],
-    suites: [suite],
-    qeAgent,
-  },
-];
+const runs: RunResult[] = builds.map((build, i) => ({
+  buildId: build.id,
+  startedIso: build.startedIso,
+  prowResult: "FAILURE",
+  status: "analyzed",
+  sourcePaths: ["junit-playwright.xml"],
+  suites: [suite],
+  ...(i === 0 ? { qeAgent } : {}),
+}));
 
 const analysis = aggregate(job, builds, runs, 14, repo);
 const suiteStat = analysis.suites.find((s) => s.name === SUITE);
@@ -157,5 +158,158 @@ describe("generateBulkTriagePrompt with QE-agent patches", () => {
     expect(markdown).toContain(
       "Never open a PR without explicit user approval (Step 5)",
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Filter options — mirror the three dashboard ControlBar switches
+// ---------------------------------------------------------------------------
+
+function caseOf(name: string, outcome: "pass" | "fail"): CaseResult {
+  return {
+    name,
+    classname: null,
+    outcome,
+    attempts: 1,
+    flaked: false,
+    failureType: outcome === "fail" ? "AssertionError" : null,
+    failureMessage: outcome === "fail" ? "boom" : null,
+    timeSec: 1,
+  };
+}
+
+function suiteOf(
+  name: string,
+  origin: SuiteOrigin,
+  cases: CaseResult[],
+): SuiteResult {
+  const failed = cases.filter((c) => c.outcome === "fail").length;
+  return {
+    name,
+    file: null,
+    origin,
+    cases,
+    counts: {
+      total: cases.length,
+      passed: cases.length - failed,
+      failed,
+      skipped: 0,
+      flaked: 0,
+    },
+    ran: cases.length > 0,
+  };
+}
+
+const LOW_SAMPLE = "dev-console/low-sample.spec.ts";
+const SINGLE_PR = "dev-console/single-pr.spec.ts";
+const CI_STEP = "step graph";
+const HEALTHY = "dev-console/healthy.spec.ts";
+
+const filterRuns: RunResult[] = builds.map((build, i) => ({
+  buildId: build.id,
+  startedIso: build.startedIso,
+  prowResult: "FAILURE",
+  status: "analyzed",
+  sourcePaths: ["junit-playwright.xml"],
+  suites: [
+    // Actionable by default: 3 runs, 2 unhealthy PRs, has a QE-agent patch.
+    suiteOf(SUITE, "test", [caseOf("DC-01-TC01", "fail")]),
+    // Fails only in the two builds of PR 17377: 3 runs but 1 unhealthy PR —
+    // low-sample via the distinctPRs rule.
+    suiteOf(SINGLE_PR, "test", [caseOf("SP-01", i === 2 ? "pass" : "fail")]),
+    // ci-operator step graph result — infrastructure steps, not a test suite.
+    suiteOf(CI_STEP, "ci-operator", [caseOf("clone", "fail")]),
+    // Healthy suite — below the 10% threshold, never actionable.
+    suiteOf(HEALTHY, "test", [caseOf("H-01", "pass")]),
+    // Present in the first run only: 1 appearance — low-sample via the
+    // appearedIn rule.
+    ...(i === 0
+      ? [suiteOf(LOW_SAMPLE, "test", [caseOf("LS-01", "fail")])]
+      : []),
+  ],
+  ...(i === 0 ? { qeAgent } : {}),
+}));
+
+const filterAnalysis = aggregate(job, builds, filterRuns, 14, repo);
+
+describe("generateBulkTriagePrompt filter options", () => {
+  it("hides low-sample, single-PR, ci-operator, and healthy suites by default", () => {
+    const markdown = generateBulkTriagePrompt(filterAnalysis, devVersion, repo);
+
+    expect(markdown).toContain(`\`${SUITE}\``);
+    expect(markdown).not.toContain(`\`${LOW_SAMPLE}\``);
+    expect(markdown).not.toContain(`\`${SINGLE_PR}\``);
+    expect(markdown).not.toContain(`\`${CI_STEP}\``);
+    expect(markdown).not.toContain(`\`${HEALTHY}\``);
+    expect(markdown).toContain("low-sample & healthy suites hidden");
+    expect(markdown).toContain("ci-operator step results hidden");
+    expect(actionableSuites(filterAnalysis)).toHaveLength(1);
+  });
+
+  it("includes low-sample and single-PR suites with showLowSample", () => {
+    const options = { showLowSample: true };
+    const markdown = generateBulkTriagePrompt(
+      filterAnalysis,
+      devVersion,
+      repo,
+      options,
+    );
+
+    expect(markdown).toContain(`\`${SUITE}\``);
+    expect(markdown).toContain(`\`${LOW_SAMPLE}\``);
+    expect(markdown).toContain(`\`${SINGLE_PR}\``);
+    expect(markdown).not.toContain(`\`${CI_STEP}\``);
+    expect(markdown).not.toContain(`\`${HEALTHY}\``);
+    expect(actionableSuites(filterAnalysis, options)).toHaveLength(3);
+  });
+
+  it("includes ci-operator step results with showCiSteps", () => {
+    const options = { showCiSteps: true };
+    const markdown = generateBulkTriagePrompt(
+      filterAnalysis,
+      devVersion,
+      repo,
+      options,
+    );
+
+    expect(markdown).toContain(`\`${SUITE}\``);
+    expect(markdown).toContain(`\`${CI_STEP}\``);
+    expect(markdown).not.toContain(`\`${LOW_SAMPLE}\``);
+    expect(actionableSuites(filterAnalysis, options)).toHaveLength(2);
+  });
+
+  it("restricts to suites with QE-agent patches with qeFixesOnly", () => {
+    const options = { qeFixesOnly: true };
+    const markdown = generateBulkTriagePrompt(
+      filterAnalysis,
+      devVersion,
+      repo,
+      options,
+    );
+
+    expect(markdown).toContain("and a QE-agent fix patch");
+    expect(markdown).toContain(
+      "restricted to suites with a QE-agent fix patch",
+    );
+    expect(actionableSuites(filterAnalysis, options)).toHaveLength(1);
+
+    // Combined with showLowSample, still only the patched suite survives.
+    expect(
+      actionableSuites(filterAnalysis, { ...options, showLowSample: true }),
+    ).toHaveLength(1);
+  });
+
+  it("combines showLowSample and showCiSteps", () => {
+    const options = { showLowSample: true, showCiSteps: true };
+    const markdown = generateBulkTriagePrompt(
+      filterAnalysis,
+      devVersion,
+      repo,
+      options,
+    );
+
+    expect(markdown).toContain(`\`${LOW_SAMPLE}\``);
+    expect(markdown).toContain(`\`${CI_STEP}\``);
+    expect(actionableSuites(filterAnalysis, options)).toHaveLength(4);
   });
 });

@@ -60,6 +60,8 @@ src/
       crp-timings/route.ts POST Console builds[≤8] → retry-aware CRP timing results
       crp-timings/graph/route.ts GET Console timing graph → image/png
       dev-version/route.ts  GET → DevVersionResult
+      bulk-prompt/route.ts  GET ?repo=&job=|suffix=&days=&force= → markdown LLM triage prompt; showLowSample/showCiSteps/qeFixesOnly mirror the ControlBar filter switches (defaults: low-sample & healthy and ci-operator suites hidden)
+      preset/console-ci-watcher/route.ts GET → bulk-prompt preset (console, 7d, e2e-gcp-console suffix) + CRP trend image embed instruction
   lib/
     ci/
       types.ts           All domain types (canonical reference)
@@ -77,6 +79,7 @@ src/
       crpPng.ts          ECharts SVG server rendering + sharp PNG conversion
       crpService.ts      Shared timing fetch/cache policy for JSON and PNG routes
       aggregate.ts       RunResult[] → SuiteStat[] + matrix cells + denominators + QE-agent join
+      suiteFilters.ts    Shared suite-visibility rules (low-sample & healthy, ci-operator steps, QE fixes) — single source for views and bulk prompt
       links.ts           dptools / spyglass / JQL / GCS object URL builders
       concurrency.ts     Bounded async worker pool
       __fixtures__/      Real junit XML files from live builds (test fixtures)
@@ -88,7 +91,7 @@ src/
     jira/
       constants.ts       OCPBUGS field IDs, component IDs, version mapping
       prompt.ts          Deterministic markdown bug-triage prompt generator
-      bulkPrompt.ts      Bulk triage prompt (all suites ≥ 10% unhealthy)
+      bulkPrompt.ts      Bulk triage prompt (suites ≥ 10% unhealthy + ControlBar filter switches via `actionableSuites`)
       qePrompt.ts        Shared QE-agent patch aggregation for prompts (dedup, inline ≤3, links)
   components/
     AppShell.tsx         "use client" <Page> wrapper; children stay Server Components
@@ -140,6 +143,10 @@ Join semantics ([aggregate.ts](src/lib/ci/aggregate.ts)): `SuiteStat.qeAgent.ana
 Prompts ([qePrompt.ts](src/lib/jira/qePrompt.ts)): suites with patches get an artifact section in both the single and bulk triage prompts — patch runs deduplicated by content, newest first, first 3 distinct patches inlined as diffs, the rest as GCS links. A dedicated step instructs the agent to **ask the user** whether to aggregate the artifacts, suggest a fix, and open a PR (always a new PR against `main`, referencing the OCPBUGS bug and failing runs, stating the verification status). Step numbering shifts by one when patches are present.
 
 The `runresult` cache key is `v2` — v1 entries predate `qeAgent` and are ignored, forcing a one-time re-download of cached runs.
+
+### Filter-bar switches and the bulk prompt
+
+The three ControlBar switches — "Low-sample & healthy suites", "CI step results", "QE-agent fixes only" — are the single vocabulary of suite visibility. The rules live in [suiteFilters.ts](src/lib/ci/suiteFilters.ts) (`isLowSampleSuite`: `appearedIn < 3 || distinctPRs < 2`; `isCiStepSuite`: `origin === "ci-operator"`; `hasQeAgentFix`: `patchRuns > 0`) and are used by every heatmap view, never inlined. The same switches gate the bulk triage prompt: `actionableSuites` ([bulkPrompt.ts](src/lib/jira/bulkPrompt.ts)) applies them on top of the ≥ 10% unhealthy threshold, `/api/bulk-prompt` accepts them as `showLowSample`/`showCiSteps`/`qeFixesOnly` query params with the dashboard defaults (both hidden, no QE restriction), and the BulkTriageModal carries the live switch state into both its inline prompt and the API URL it displays — so a copied URL always reproduces the table the user sees.
 
 ### Retry dedup
 

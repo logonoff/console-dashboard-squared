@@ -12,7 +12,11 @@ import { useMemo } from "react";
 import { AGGREGATE_BRANCH } from "@/lib/ci/constants";
 import type { Repository } from "@/lib/ci/repository";
 import type { Analysis, DevVersionResult } from "@/lib/ci/types";
-import { generateBulkTriagePrompt } from "@/lib/jira/bulkPrompt";
+import {
+  actionableSuites,
+  type BulkPromptOptions,
+  generateBulkTriagePrompt,
+} from "@/lib/jira/bulkPrompt";
 
 interface Props {
   isOpen: boolean;
@@ -20,6 +24,10 @@ interface Props {
   analysis: Analysis;
   devVersion: DevVersionResult;
   repo: Repository;
+  /** Current dashboard filter-switch states — see BulkPromptOptions. */
+  showLowSample: boolean;
+  showCiSteps: boolean;
+  qeFixesOnly: boolean;
 }
 
 export function BulkTriageModal({
@@ -28,15 +36,25 @@ export function BulkTriageModal({
   analysis,
   devVersion,
   repo,
+  showLowSample,
+  showCiSteps,
+  qeFixesOnly,
 }: Props) {
-  const prompt = useMemo(
-    () => generateBulkTriagePrompt(analysis, devVersion, repo),
-    [analysis, devVersion, repo],
+  const options = useMemo<BulkPromptOptions>(
+    () => ({ showLowSample, showCiSteps, qeFixesOnly }),
+    [showLowSample, showCiSteps, qeFixesOnly],
   );
 
-  const actionableCount = analysis.suites.filter(
-    (s) => s.unhealthyRate >= 0.1,
-  ).length;
+  const prompt = useMemo(
+    () => generateBulkTriagePrompt(analysis, devVersion, repo, options),
+    [analysis, devVersion, repo, options],
+  );
+
+  const actionableCount = actionableSuites(analysis, options).length;
+
+  const includes: string[] = [];
+  if (showLowSample) includes.push("low-sample & healthy suites");
+  if (showCiSteps) includes.push("CI step results");
 
   const origin = typeof window !== "undefined" ? window.location.origin : "";
 
@@ -50,8 +68,11 @@ export function BulkTriageModal({
     } else {
       params.set("job", analysis.job.name);
     }
+    if (showLowSample) params.set("showLowSample", "1");
+    if (showCiSteps) params.set("showCiSteps", "1");
+    if (qeFixesOnly) params.set("qeFixesOnly", "1");
     return `${origin}/api/bulk-prompt?${params}`;
-  }, [analysis, repo.repo, origin]);
+  }, [analysis, repo.repo, origin, showLowSample, showCiSteps, qeFixesOnly]);
 
   return (
     <Modal
@@ -64,8 +85,13 @@ export function BulkTriageModal({
       <ModalBody>
         <p style={{ marginBottom: "0.75rem", fontSize: 14 }}>
           This prompt covers all <strong>{actionableCount}</strong> suite
-          {actionableCount !== 1 ? "s" : ""} with an unhealthy rate ≥ 10%. Copy
-          it and paste it into an LLM (Claude, ChatGPT, etc.). The LLM will:
+          {actionableCount !== 1 ? "s" : ""} with an unhealthy rate ≥ 10%
+          {qeFixesOnly
+            ? ", restricted to suites with QE-agent fix patches"
+            : ""}
+          {includes.length > 0 && ` (including ${includes.join(" and ")})`}.
+          Copy it and paste it into an LLM (Claude, ChatGPT, etc.). The LLM
+          will:
         </p>
         <ol
           style={{
@@ -105,7 +131,8 @@ export function BulkTriageModal({
             fontWeight: 600,
           }}
         >
-          API endpoint — call this directly from a Claude skill or script:
+          API endpoint — call this directly from a Claude skill or script
+          (carries the current dashboard filter switches):
         </p>
         <ClipboardCopy
           variant="inline"

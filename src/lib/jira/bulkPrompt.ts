@@ -8,7 +8,12 @@ import { AGGREGATE_BRANCH } from "@/lib/ci/constants";
 import { branchToJiraVersion } from "@/lib/ci/devVersion";
 import { dptoolsUrl } from "@/lib/ci/links";
 import type { Repository } from "@/lib/ci/repository";
-import type { Analysis, DevVersionResult } from "@/lib/ci/types";
+import {
+  hasQeAgentFix,
+  isCiStepSuite,
+  isLowSampleSuite,
+} from "@/lib/ci/suiteFilters";
+import type { Analysis, DevVersionResult, SuiteStat } from "@/lib/ci/types";
 import { JIRA } from "./constants";
 import {
   QE_PATCH_INLINE_LIMIT,
@@ -18,6 +23,40 @@ import {
 } from "./qePrompt";
 
 const UNHEALTHY_THRESHOLD = 0.1;
+
+/**
+ * Filter switches mirroring the dashboard ControlBar toggles. Defaults match
+ * the dashboard switch defaults: low-sample & healthy suites and ci-operator
+ * step results are hidden; no QE-agent restriction.
+ */
+export interface BulkPromptOptions {
+  /** Include suites hidden by default (fewer than 3 runs, failures from a
+   * single PR, or healthy). Dashboard switch: "Low-sample & healthy suites". */
+  showLowSample?: boolean;
+  /** Include ci-operator step graph results. Dashboard switch: "CI step results". */
+  showCiSteps?: boolean;
+  /** Restrict to suites with a QE-agent fix patch. Dashboard switch:
+   * "QE-agent fixes only". */
+  qeFixesOnly?: boolean;
+}
+
+/**
+ * Suites the bulk triage prompt covers: unhealthy rate ≥ 10%, then the
+ * dashboard filter switches applied on top. Shared by the prompt generator,
+ * the /api/bulk-prompt route, and the BulkTriageModal count.
+ */
+export function actionableSuites(
+  analysis: Analysis,
+  options: BulkPromptOptions = {},
+): SuiteStat[] {
+  return analysis.suites.filter((s) => {
+    if (s.unhealthyRate < UNHEALTHY_THRESHOLD) return false;
+    if (!options.showLowSample && isLowSampleSuite(s)) return false;
+    if (!options.showCiSteps && isCiStepSuite(s)) return false;
+    if (options.qeFixesOnly && !hasQeAgentFix(s)) return false;
+    return true;
+  });
+}
 
 function pct(rate: number): number {
   return Math.round(rate * 100);
@@ -35,6 +74,7 @@ export function generateBulkTriagePrompt(
   analysis: Analysis,
   devVersion: DevVersionResult,
   repo: Repository,
+  options: BulkPromptOptions = {},
 ): string {
   const component =
     JIRA.components[repo.component as keyof typeof JIRA.components] ??
@@ -53,9 +93,7 @@ export function generateBulkTriagePrompt(
   const versionShort = jiraVer ? jiraVer.replace(/\.\d+$/, "") : "⚠️";
   const versionZ = jiraVer ? `${versionShort}.z` : "⚠️";
 
-  const actionable = analysis.suites.filter(
-    (s) => s.unhealthyRate >= UNHEALTHY_THRESHOLD,
-  );
+  const actionable = actionableSuites(analysis, options);
 
   /** Actionable suites that have QE-agent patches (even unverified). */
   const qeSuites = actionable.filter(
@@ -211,9 +249,22 @@ export function generateBulkTriagePrompt(
       : "";
   const hasQe = qeSuites.length > 0;
 
+  // Filter documentation — one row in the Context table, so the agent knows
+  // exactly which suites were excluded from scope and why.
+  const filterDescriptions = [
+    options.showLowSample
+      ? "low-sample & healthy suites included"
+      : "low-sample & healthy suites hidden (fewer than 3 runs, failures from only one PR, or no failures)",
+    options.showCiSteps
+      ? "ci-operator step results included"
+      : "ci-operator step results hidden",
+  ];
+  if (options.qeFixesOnly)
+    filterDescriptions.push("restricted to suites with a QE-agent fix patch");
+
   return `# OCPBUGS bulk triage — ${repo.name} CI watcher
 
-You are triaging **${actionable.length}** ${repo.name} CI test suite(s) with an unhealthy rate ≥ ${UNHEALTHY_THRESHOLD * 100}%.
+You are triaging **${actionable.length}** ${repo.name} CI test suite(s) with an unhealthy rate ≥ ${UNHEALTHY_THRESHOLD * 100}%${options.qeFixesOnly ? " and a QE-agent fix patch" : ""}.
 Use ONLY the data provided. Do not invent root causes or guess at fixes.
 
 ## Context (generated ${nowIso})
@@ -229,6 +280,7 @@ Use ONLY the data provided. Do not invent root causes or guess at fixes.
 | Builds excluded (pending/aborted/no artifact) | ${counts.excluded + counts.noArtifact} |
 | Target JIRA version | \`${versionStr}\` |
 | Suites to process (unhealthy ≥ ${UNHEALTHY_THRESHOLD * 100}%) | **${actionable.length}** of ${analysis.suites.length} total |
+| Filters | ${filterDescriptions.join(" · ")} |
 ${branchVersionTableMd}
 ## Suite data (sorted by impact, highest unhealthy rate first)
 

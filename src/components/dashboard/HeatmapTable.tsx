@@ -16,6 +16,11 @@ import {
 } from "@patternfly/react-table";
 import { useState } from "react";
 import { dptoolsUrl } from "@/lib/ci/links";
+import {
+  hasQeAgentFix,
+  isCiStepSuite,
+  isLowSampleSuite,
+} from "@/lib/ci/suiteFilters";
 import type { Analysis, SuiteStat } from "@/lib/ci/types";
 
 interface Props {
@@ -113,11 +118,9 @@ export function HeatmapTable({
 
   const rows = analysis.suites
     .filter((s) => {
-      if (!showLowSample && (s.appearedIn < 3 || s.distinctPRs < 2))
-        return false;
-      if (!showCiOperator && s.origin === "ci-operator") return false;
-      if (onlyQeAgentFixes && !(s.qeAgent && s.qeAgent.patchRuns > 0))
-        return false;
+      if (!showLowSample && isLowSampleSuite(s)) return false;
+      if (!showCiOperator && isCiStepSuite(s)) return false;
+      if (onlyQeAgentFixes && !hasQeAgentFix(s)) return false;
       if (
         suiteFilter &&
         !s.name.toLowerCase().includes(suiteFilter.toLowerCase())

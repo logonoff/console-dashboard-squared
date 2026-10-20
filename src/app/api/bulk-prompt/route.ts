@@ -12,6 +12,17 @@
  *          e.g. e2e-gcp-console  — fetches every branch that has this suffix.
  *   days   Window in days (1–90, default 14).
  *   force  Set to "1" to bypass the immutable run cache.
+ *   showLowSample Set to "1" to include suites the dashboard hides by
+ *          default: fewer than 3 runs, failures from only one PR, or no
+ *          failures at all (healthy suites). Default: hidden.
+ *   showCiSteps  Set to "1" to include ci-operator step graph results
+ *          (infrastructure steps, not test suites). Default: hidden.
+ *   qeFixesOnly  Set to "1" to restrict the prompt to suites with a
+ *          QE-agent fix patch (even if unverified). Default: off.
+ *
+ * The three filter switches mirror the dashboard ControlBar toggles, so a
+ * prompt URL copied from the dashboard produces the same suite table the
+ * user sees there.
  *
  * Exactly one of `job` or `suffix` is required.
  * Returns 400 on invalid input, 404 when no jobs match suffix.
@@ -55,6 +66,11 @@ export async function GET(req: Request) {
     Math.min(90, Number(url.searchParams.get("days") ?? "14")),
   );
   const force = url.searchParams.get("force") === "1";
+  const options = {
+    showLowSample: url.searchParams.get("showLowSample") === "1",
+    showCiSteps: url.searchParams.get("showCiSteps") === "1",
+    qeFixesOnly: url.searchParams.get("qeFixesOnly") === "1",
+  };
 
   const repoSlug = url.searchParams.get("repo") ?? "";
   const repo = parseRepoParam(repoSlug);
@@ -155,7 +171,7 @@ export async function GET(req: Request) {
     () => resolveDevVersion(repo),
   );
 
-  const prompt = generateBulkTriagePrompt(analysis, devVersion, repo);
+  const prompt = generateBulkTriagePrompt(analysis, devVersion, repo, options);
   const slug = suffixParam ?? effectiveJob.suffix;
   const filename = `bulk-triage-${slug}-${days}d.md`;
 

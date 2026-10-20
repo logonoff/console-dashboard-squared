@@ -24,7 +24,9 @@ function requestOrigin(req: Request): string {
   return `${proto}://${host}`;
 }
 
-/** GET /api/preset/console-ci-watcher — Console CI triage for the last 7 days. */
+/** GET /api/preset/console-ci-watcher — Console CI triage for the last 7 days.
+ * Applies the default dashboard filters (low-sample & healthy suites and
+ * ci-operator step results hidden). */
 export async function GET(req: Request) {
   const url = new URL(
     "/api/bulk-prompt?repo=openshift%2Fconsole&days=7&suffix=e2e-gcp-console",

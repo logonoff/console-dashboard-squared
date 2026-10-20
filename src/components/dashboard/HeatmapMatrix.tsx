@@ -1,6 +1,7 @@
 "use client";
 
 import { Tooltip } from "@patternfly/react-core";
+import { isCiStepSuite, isLowSampleSuite } from "@/lib/ci/suiteFilters";
 import type { Analysis, SuiteStat } from "@/lib/ci/types";
 import { HeatmapCell } from "./HeatmapCell";
 import styles from "./heatmap.module.css";
@@ -34,9 +35,8 @@ export function HeatmapMatrix({
 
   const visible = suites
     .filter((s) => {
-      if (!showLowSample && (s.appearedIn < 3 || s.distinctPRs < 2))
-        return false;
-      if (!showCiOperator && s.origin === "ci-operator") return false;
+      if (!showLowSample && isLowSampleSuite(s)) return false;
+      if (!showCiOperator && isCiStepSuite(s)) return false;
       if (
         suiteFilter &&
         !s.name.toLowerCase().includes(suiteFilter.toLowerCase())

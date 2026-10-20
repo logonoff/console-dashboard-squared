@@ -373,6 +373,11 @@ export function DashboardClient() {
           analysis={analysis}
           devVersion={devVersion}
           repo={selectedRepo}
+          showLowSample={showLowSample}
+          showCiSteps={showCiOperator}
+          qeFixesOnly={
+            selectedRepo.repo === "openshift/console" && onlyQeAgentFixes
+          }
         />
       )}
 
