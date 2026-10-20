@@ -10,29 +10,29 @@
     "format": "biome format --write"
   },
   "dependencies": {
-    "@patternfly/patternfly": "6.6.1",
-    "@patternfly/react-charts": "8.6.1",
+    "@patternfly/patternfly": "6.7.0",
+    "@patternfly/react-charts": "8.7.0",
     "@patternfly/react-component-groups": "6.7.0",
-    "@patternfly/react-core": "6.6.1",
-    "@patternfly/react-icons": "6.6.1",
-    "@patternfly/react-styles": "6.6.1",
-    "@patternfly/react-table": "6.6.1",
+    "@patternfly/react-core": "6.7.0",
+    "@patternfly/react-icons": "6.7.0",
+    "@patternfly/react-styles": "6.7.0",
+    "@patternfly/react-table": "6.7.0",
     "echarts": "^6.1.0",
-    "fast-xml-parser": "^5.11.1",
-    "next": "16.3.4",
-    "react": "19.2.8",
-    "react-dom": "19.2.8",
-    "sharp": "^0.35.4"
+    "fast-xml-parser": "^5.11.2",
+    "next": "16.4.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "sharp": "^0.35.5"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.5.12",
-    "@types/node": "^26.5.0",
-    "@types/react": "^19.2.18",
-    "@types/react-dom": "^19.2.7",
-    "@vitest/coverage-v8": "^5.0.0",
+    "@biomejs/biome": "2.5.15",
+    "@types/node": "^26.6.5",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitest/coverage-v8": "^5.0.5",
     "babel-plugin-react-compiler": "1.0.0",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.0"
+    "vitest": "^5.0.5"
   },
-  "packageManager": "pnpm@11.8.0"
+  "packageManager": "pnpm@12.14.0"
 }
