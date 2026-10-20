@@ -1,0 +1,27 @@
+diff --git a/frontend/e2e/tests/dev-console/cluster-customization.spec.ts b/frontend/e2e/tests/dev-console/cluster-customization.spec.ts
+index f29714f8a6..cf526893dd 100644
+--- a/frontend/e2e/tests/dev-console/cluster-customization.spec.ts
++++ b/frontend/e2e/tests/dev-console/cluster-customization.spec.ts
+@@ -56,6 +56,22 @@ test.describe(
+       await customizationPage.moveAvailableToChosen('add-page', 'All services');
+       await customizationPage.waitForItemInList('add-page', 'All services', 'chosen');
+       await expect(customizationPage.getFormSection('add-page')).toBeVisible();
++
++      // Wait for the Console CR to persist the add-page customization before navigating.
++      // The Customize tab auto-saves asynchronously; without this the Add page may load
++      // stale configuration and still show the disabled card.
++      await expect(async () => {
++        const config = (await k8sClient.getClusterCustomResource(
++          'operator.openshift.io',
++          'v1',
++          'consoles',
++          'cluster',
++        )) as { spec?: { customization?: { addPage?: unknown } } };
++        expect(config.spec?.customization?.addPage).not.toEqual(
++          originalCustomization?.addPage,
++        );
++      }).toPass({ timeout: 30_000 });
++
+       const addPage = new AddPage(page);
+       await addPage.ensureDevPerspectiveAndNavigate(targetNamespace, k8sClient);
+       await expect(addPage.getCardItem('dev-catalog')).toBeHidden();

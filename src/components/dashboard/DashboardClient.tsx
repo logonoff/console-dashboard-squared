@@ -112,6 +112,7 @@ export function DashboardClient() {
   const [suiteFilter, setSuiteFilter] = useState("");
   const [showLowSample, setShowLowSample] = useState(false);
   const [showCiOperator, setShowCiOperator] = useState(false);
+  const [onlyQeAgentFixes, setOnlyQeAgentFixes] = useState(false);
 
   // Export / bulk prompt
   const [bulkTriageOpen, setBulkTriageOpen] = useState(false);
@@ -288,6 +289,8 @@ export function DashboardClient() {
     clearSelection();
     if (repo.repo !== "openshift/console" && view === "timings")
       setView("table");
+    // QE-agent artifacts only exist for openshift/console runs
+    setOnlyQeAgentFixes(false);
     setSelectedRepo(repo);
     setSelectedBranch(null);
     setSelectedJobName(null);
@@ -348,6 +351,8 @@ export function DashboardClient() {
           onShowLowSampleChange={setShowLowSample}
           showCiOperator={showCiOperator}
           onShowCiOperatorChange={setShowCiOperator}
+          onlyQeAgentFixes={onlyQeAgentFixes}
+          onOnlyQeAgentFixesChange={setOnlyQeAgentFixes}
           loading={pendingFetch || activeLoading}
           onRefresh={() => doRun(false)}
           onForceRefresh={() => doRun(true)}
@@ -483,6 +488,10 @@ export function DashboardClient() {
                       suiteFilter={suiteFilter}
                       showLowSample={showLowSample}
                       showCiOperator={showCiOperator}
+                      onlyQeAgentFixes={
+                        selectedRepo.repo === "openshift/console" &&
+                        onlyQeAgentFixes
+                      }
                       onSelectSuite={toggleSuite}
                     />
                   )}

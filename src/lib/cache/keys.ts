@@ -18,7 +18,8 @@ export const keys = {
   graphRuns: (jobName: string, days: number, hourBucket: number) =>
     `graphruns:v1:${jobName}:${days}:${hourBucket}`,
   junitPaths: (buildId: string) => `junitpaths:v1:${buildId}`,
-  runResult: (buildId: string) => `runresult:v1:${buildId}`,
+  // v2: adds qeAgent artifacts to the cached RunResult — v1 entries lack them
+  runResult: (buildId: string) => `runresult:v2:${buildId}`,
   crpTimings: (buildId: string) => `crptimings:v1:${buildId}`,
   devVersion: (repoSlug: string) => `devversion:v1:${repoSlug}`,
 };

@@ -9,6 +9,7 @@ import { jiraSearchUrl } from "@/lib/ci/links";
 import type { Repository } from "@/lib/ci/repository";
 import type { Analysis, DevVersionResult, SuiteStat } from "@/lib/ci/types";
 import { JIRA } from "./constants";
+import { qeFixStepInstructions, renderQePatchFacts } from "./qePrompt";
 
 export interface PromptInput {
   analysis: Analysis;
@@ -121,6 +122,32 @@ export function generateBugPrompt(input: PromptInput): {
     )
     .join("\n");
 
+  // QE-agent patches for this suite, newest first (empty when none)
+  const qePatchRuns = (suite.qeAgent?.runs ?? []).filter((r) => r.hasPatch);
+  const qeFactsSection =
+    qePatchRuns.length > 0
+      ? `
+### QE-agent fix artifacts
+
+${renderQePatchFacts(
+  qePatchRuns,
+  `The Console QE agent proposed fix patches for this suite in **${qePatchRuns.length}** run(s) of this window.`,
+)}
+`
+      : "";
+  const qeStepSection =
+    qePatchRuns.length > 0
+      ? `
+## Step 4 — QE-agent fix proposal
+
+The Facts section above lists QE-agent fix patches for this suite. Follow these instructions:
+
+${qeFixStepInstructions()}
+
+---
+`
+      : "";
+
   const additionalFields = JSON.stringify(
     {
       reporter: {
@@ -165,7 +192,7 @@ ${failureCases || "_No hard failures recorded (all were flakes)._"}
 
 ### Sample failing runs (newest first, max 5)
 ${sampleRunLines || "_No failing run samples available._"}
-
+${qeFactsSection}
 ---
 
 ## Decision rules
@@ -247,8 +274,8 @@ Field notes:
 - Set versions by \`{"name": …}\`, not by id — names are stable across projects.
 
 ---
-
-## Step 4 — final report
+${qeStepSection}
+## Step ${qePatchRuns.length > 0 ? 5 : 4} — final report
 
 After executing, output:
 
@@ -256,7 +283,7 @@ After executing, output:
 | --- | --- |
 | Action taken | Created new bug _or_ Added comment to \`OCPBUGS-XXXXX\` |
 | Issue key | \`OCPBUGS-XXXXX\` |
-| JIRA version set | … |
+| JIRA version set | … |${qePatchRuns.length > 0 ? '\n| Fix PR | <PR URL> or "not approved / not requested" |' : ""}
 | Notes | … |
 
 ## Constraints
@@ -264,7 +291,7 @@ After executing, output:
 - Do not link to unrelated issues.
 - Do not assert a root cause. State only what the CI data shows.
 - Do not file more than one bug for this suite.
-- **Never write to JIRA without explicit user approval (Step 2).**
+- **Never write to JIRA without explicit user approval (Step 2).**${qePatchRuns.length > 0 ? "\n- **Never open a PR without explicit user approval (Step 4).**\n- Do not present QE-agent patches as verified fixes — always state their verification status." : ""}
 `;
 
   return { markdown, jqlUrl: jqlUrlStr, dptoolsAlreadyLinked: false };

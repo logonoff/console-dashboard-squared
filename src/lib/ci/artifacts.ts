@@ -35,6 +35,30 @@ import { gcsListAll } from "./gcs";
 export const JUNIT_RE = /.*junit.*\.xml$/;
 
 /**
+ * Materialize the full recursive object listing for a run prefix.
+ * One listing feeds every artifact consumer (junit, QE-agent) so the
+ * ~11-page listing is fetched exactly once per cold build.
+ */
+export async function listRunObjects(runPrefix: string): Promise<string[]> {
+  const names: string[] = [];
+  for await (const name of gcsListAll(runPrefix)) {
+    names.push(name);
+  }
+  return names;
+}
+
+/**
+ * Filter a run listing down to junit paths, relative to the run prefix,
+ * sorted for deterministic output.
+ */
+export function junitPathsFromListing(names: string[], pfx: string): string[] {
+  return names
+    .filter((n) => JUNIT_RE.test(n))
+    .map((n) => n.slice(pfx.length))
+    .sort();
+}
+
+/**
  * Discover all junit artifact paths for a build by performing a full
  * recursive listing of its object prefix and applying JUNIT_RE.
  *
@@ -43,14 +67,7 @@ export const JUNIT_RE = /.*junit.*\.xml$/;
  */
 export async function discoverJunitPaths(runPrefix: string): Promise<string[]> {
   const pfx = runPrefix.endsWith("/") ? runPrefix : `${runPrefix}/`;
-  const matches: string[] = [];
-  for await (const name of gcsListAll(pfx)) {
-    if (JUNIT_RE.test(name)) {
-      // Store relative path (strip the run prefix)
-      matches.push(name.slice(pfx.length));
-    }
-  }
-  return matches.sort();
+  return junitPathsFromListing(await listRunObjects(pfx), pfx);
 }
 
 /**

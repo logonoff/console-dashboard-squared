@@ -28,3 +28,11 @@ export function dptoolsUrl(opts: {
 export function jiraSearchUrl(jql: string): string {
   return `https://redhat.atlassian.net/issues/?jql=${encodeURIComponent(jql)}`;
 }
+
+/**
+ * GCS web-browse URL for an object in the public results bucket.
+ * Append a trailing "/" to directory paths so the browser lists them.
+ */
+export function gcsObjectUrl(objectPath: string): string {
+  return `https://gcs.ci.openshift.org/gcs/test-platform-results-public/${objectPath}`;
+}

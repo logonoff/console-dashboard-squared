@@ -21,6 +21,7 @@ Read-only dashboard for analyzing flaky/failing junit test suites across OpenShi
 3. Discovers and parses junit XML artifacts using the same filename regex as `openshift/ci-search`.
 4. Renders a heatmap in two views: suite × run matrix and compact per-suite grid.
 5. Links each failing suite to `search.dptools.openshift.org` and generates a copy-pasteable markdown prompt instructing an LLM to triage / file OCPBUGS.
+6. Detects `openshift-console-qe-agent` artifacts on console runs (manifest, fix patch, analysis, evidence), badges suites with a two-tier label, adds a "QE agent" drawer tab, a "QE-agent fixes only" table filter, and embeds proposed patches into the triage prompts.
 
 **The app never calls an LLM.** All numbers are deterministic from junit XML or recorded CRP timing JSON.
 
@@ -66,16 +67,17 @@ src/
       prow.ts            job-history HTML scrape, allBuilds JSON, BigInt pagination
       catalog.ts         Branch + job discovery (single GCS call)
       devVersion.ts      Resolve `main` → in-development version via GitHub branch SHAs
-      artifacts.ts       JUNIT_RE + discoverJunitPaths (full recursive listing)
+      artifacts.ts       JUNIT_RE + junit path filtering over a shared full recursive listing
       junit.ts           XML → SuiteResult[]; retry dedup; multi-file merge
-      analyze.ts         one Build → RunResult
+      analyze.ts         one Build → RunResult (junit + QE-agent artifacts)
+      qeAgent.ts         Console QE-agent discovery: manifest parse, patch/analysis download
       crp.ts             Console-only CRP artifact discovery under a fixed test prefix
       crpTimings.ts      CRP timing parsing and per-load statistics (milliseconds)
       crpCharts.ts       Shared chart data/options for dashboard and PNG export
       crpPng.ts          ECharts SVG server rendering + sharp PNG conversion
       crpService.ts      Shared timing fetch/cache policy for JSON and PNG routes
-      aggregate.ts       RunResult[] → SuiteStat[] + matrix cells + denominators
-      links.ts           dptools / spyglass / JQL URL builders
+      aggregate.ts       RunResult[] → SuiteStat[] + matrix cells + denominators + QE-agent join
+      links.ts           dptools / spyglass / JQL / GCS object URL builders
       concurrency.ts     Bounded async worker pool
       __fixtures__/      Real junit XML files from live builds (test fixtures)
     cache/
@@ -86,20 +88,23 @@ src/
     jira/
       constants.ts       OCPBUGS field IDs, component IDs, version mapping
       prompt.ts          Deterministic markdown bug-triage prompt generator
+      bulkPrompt.ts      Bulk triage prompt (all suites ≥ 10% unhealthy)
+      qePrompt.ts        Shared QE-agent patch aggregation for prompts (dedup, inline ≤3, links)
   components/
     AppShell.tsx         "use client" <Page> wrapper; children stay Server Components
     ThemeSync.tsx        "use client" THEME_BOOTSTRAP script + media-query listeners
     dashboard/
       DashboardClient.tsx   Orchestrator
-      ControlBar.tsx        Branch/job/window/view/metric selects + refresh
+      ControlBar.tsx        Branch/job/window/view/metric selects + filters + refresh
       LoadProgress.tsx      Progress + cancel
       SummaryStrip.tsx      Run count summary
       HeatmapMatrix.tsx     Suite × run CSS Grid
       HeatmapGrid.tsx       Compact per-suite grid
+      HeatmapTable.tsx      Sortable suite table with two-tier QE-agent badges
       HeatmapCell.tsx       Shared cell primitive
       HeatmapLegend.tsx     Bucket legend
       CrpTimingsView.tsx    Console-only trend and repeated-load charts, attempt selector
-      SuiteDetailPanel.tsx  Drawer: stats, runs, top failures, OCPBUGS tab
+      SuiteDetailPanel.tsx  Drawer: stats, runs, top failures, OCPBUGS tab, QE agent tab
       BugPromptPanel.tsx    ClipboardCopy of generated markdown
       heatmap.module.css    Grid layout + PF semantic token colors
   hooks/
@@ -123,6 +128,18 @@ Discovery = full recursive GCS listing of the build prefix, filtered by this reg
 Key: `playwright-standard-junit.xml` does **not** match (basename starts with `playwright-`). This is intentional — that file has already collapsed retries and hides all flakes. `junit-playwright.xml` matches and retains raw retry attempts.
 
 Cost per cold build: ~4.5 s, 10,000 objects, 11 GCS pages. Cached immutably after first fetch.
+
+### QE-agent fix artifacts (console only)
+
+The Console QE agent runs inside e2e prow jobs and writes artifacts under `{runPrefix}artifacts/{test-step}/openshift-console-qe-agent/artifacts/`. Discovery reuses the same recursive listing the junit scan already performs (`listRunObjects` in [artifacts.ts](src/lib/ci/artifacts.ts)) — matching on the `openshift-console-qe-agent/artifacts/` marker anywhere in the path, so the test-step name (`e2e-gcp-console`, `e2e-cypress`, …) is irrelevant. Runs without the marker cost zero extra requests, which also scopes the feature to `openshift/console` without an explicit repo gate.
+
+Manifest (`console-flake-result.json`) is the source of truth: `classification[]` (analyzed failures, with `spec` equal to the junit suite name — direct string join), `targets[]` (specs the patch fixes), `verification_status`, `reason`, `tested_commit`. The patch and analysis markdown are downloaded eagerly when the listing shows them (~10 KB total) and cached in `RunResult.qeAgent`. QE-agent fetch failures are **non-fatal** (`qeAgentError`) — they never mark a run errored.
+
+Join semantics ([aggregate.ts](src/lib/ci/aggregate.ts)): `SuiteStat.qeAgent.analyzedIn` = runs where the suite appears in `classification[]`; `patchRuns` = runs where the patch targets the suite **and** the patch file exists (unverified counts). Two-tier badge in the table view: green "Fix proposed" (patch targets it, tooltip shows verification) over blue "QE-analyzed" (analyzed without a fix for it). The "QE-agent fixes only" switch (console + table view only) filters to `patchRuns > 0`. The drawer's "QE agent" tab lists every run that analyzed the suite — inline patch diff, verification label, classification, and links to analysis.md / patch / evidence on GCS (`gcsObjectUrl`).
+
+Prompts ([qePrompt.ts](src/lib/jira/qePrompt.ts)): suites with patches get an artifact section in both the single and bulk triage prompts — patch runs deduplicated by content, newest first, first 3 distinct patches inlined as diffs, the rest as GCS links. A dedicated step instructs the agent to **ask the user** whether to aggregate the artifacts, suggest a fix, and open a PR (always a new PR against `main`, referencing the OCPBUGS bug and failing runs, stating the verification status). Step numbering shifts by one when patches are present.
+
+The `runresult` cache key is `v2` — v1 entries predate `qeAgent` and are ignored, forcing a one-time re-download of cached runs.
 
 ### Retry dedup
 

@@ -109,6 +109,77 @@ export interface SuiteResult {
 }
 
 // ---------------------------------------------------------------------------
+// QE-agent artifacts (console only)
+// ---------------------------------------------------------------------------
+
+/**
+ * One entry of console-flake-result.json `classification[]` — a failing test
+ * the QE agent analyzed. `spec` equals the junit suite name (spec path).
+ */
+export interface QeAgentClassificationEntry {
+  /** e.g. "test_defect" | "product_defect" */
+  classification: string;
+  /** Failing test case title */
+  name: string;
+  observedFlaky: boolean;
+  /** e.g. "dev-console" | "console" */
+  project: string | null;
+  /** Junit suite name (spec path) this entry belongs to */
+  spec: string;
+}
+
+/** One entry of console-flake-result.json `targets[]` — specs the patch fixes. */
+export interface QeAgentTarget {
+  name: string;
+  project: string | null;
+  spec: string;
+}
+
+/** Fields parsed from console-flake-result.json. */
+export type QeAgentResultFields = Pick<
+  QeAgentRunArtifacts,
+  | "classification"
+  | "targets"
+  | "patchFile"
+  | "verificationStatus"
+  | "verifiedRuns"
+  | "reason"
+  | "testedCommit"
+  | "historyStatus"
+  | "schemaVersion"
+  | "jobName"
+>;
+
+/** QE-agent artifacts attached to a single analyzed run. */
+export interface QeAgentRunArtifacts {
+  /** Full GCS object path of console-flake-result.json */
+  manifestPath: string;
+  /** Full GCS object path of the markdown analysis, when present */
+  analysisPath: string | null;
+  /** Full GCS object path of the fix patch, when present */
+  patchPath: string | null;
+  /** Full GCS object path of the evidence directory (trailing slash) */
+  evidenceDirPath: string | null;
+  classification: QeAgentClassificationEntry[];
+  targets: QeAgentTarget[];
+  /** Patch filename recorded in the manifest, even when absent from the listing */
+  patchFile: string | null;
+  /** e.g. "unverified" | "verified" */
+  verificationStatus: string | null;
+  verifiedRuns: number | null;
+  /** Why verification did not succeed, when recorded */
+  reason: string | null;
+  testedCommit: string | null;
+  historyStatus: string | null;
+  schemaVersion: number | null;
+  jobName: string | null;
+  /** Raw patch text when the patch object was downloaded */
+  patchContent: string | null;
+  /** Raw analysis markdown when the object was downloaded */
+  analysisMd: string | null;
+}
+
+// ---------------------------------------------------------------------------
 // Run results
 // ---------------------------------------------------------------------------
 
@@ -126,6 +197,10 @@ export interface RunResult {
   /** Relative GCS paths of the junit files actually parsed */
   sourcePaths: string[];
   suites: SuiteResult[];
+  /** QE-agent artifacts for this run, when present (console repo only) */
+  qeAgent?: QeAgentRunArtifacts;
+  /** Non-fatal error while fetching QE-agent artifacts */
+  qeAgentError?: string;
   error?: string;
 }
 
@@ -182,6 +257,38 @@ export interface TopCase {
   messages: FailureMessageBucket[];
 }
 
+/** A single run's QE-agent data narrowed to one suite. */
+export interface QeAgentSuiteRun {
+  buildId: BuildId;
+  startedIso: string;
+  spyglassUrl: string;
+  prNumber: number | null;
+  /** Classification entries for this suite in this run */
+  classifications: QeAgentClassificationEntry[];
+  /** True when this run's patch targets this suite and the patch file exists */
+  hasPatch: boolean;
+  verificationStatus: string | null;
+  verifiedRuns: number | null;
+  reason: string | null;
+  testedCommit: string | null;
+  manifestPath: string;
+  analysisPath: string | null;
+  patchPath: string | null;
+  evidenceDirPath: string | null;
+  /** Raw patch text when this run's patch targets this suite */
+  patchContent: string | null;
+}
+
+/** QE-agent data joined onto one suite across all runs. */
+export interface QeAgentSuiteInfo {
+  /** Runs where the suite appeared in classification[] */
+  analyzedIn: number;
+  /** Runs where the run's patch targets this suite */
+  patchRuns: number;
+  /** Newest-first runs where the suite was analyzed or targeted */
+  runs: QeAgentSuiteRun[];
+}
+
 export interface SuiteStat {
   name: string;
   /**
@@ -224,6 +331,8 @@ export interface SuiteStat {
    * Single-element in normal mode; multi-element in aggregate mode.
    */
   branches: string[];
+  /** QE-agent data joined onto this suite, when any run analyzed it */
+  qeAgent?: QeAgentSuiteInfo;
 }
 
 // ---------------------------------------------------------------------------

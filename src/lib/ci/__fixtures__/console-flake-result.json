@@ -1,0 +1,42 @@
+{
+  "build_id": "2112292663146319872",
+  "classification": [
+    {
+      "classification": "test_defect",
+      "name": "Cluster configuration customization › DC-01-TC01: Disable All services Add page action",
+      "observed_flaky": true,
+      "project": "dev-console",
+      "spec": "dev-console/cluster-customization.spec.ts"
+    },
+    {
+      "classification": "product_defect",
+      "name": "Visiting other routes › successfully displays view for route:  k8s cluster user.openshift.io~v1~User",
+      "observed_flaky": true,
+      "project": "console",
+      "spec": "console/crud/other-routes.spec.ts"
+    },
+    {
+      "classification": "product_defect",
+      "name": "Visiting other routes › successfully displays view for route:  k8s cluster machineconfiguration.openshift.io~v1~MachineConfig",
+      "observed_flaky": true,
+      "project": "console",
+      "spec": "console/crud/other-routes.spec.ts"
+    }
+  ],
+  "history_status": "unavailable",
+  "job_name": "pull-ci-openshift-console-main-e2e-gcp-console",
+  "patch": "console-flake-fix.patch",
+  "reason": "lint failed",
+  "required_runs": 0,
+  "schema_version": 1,
+  "targets": [
+    {
+      "name": "Cluster configuration customization › DC-01-TC01: Disable All services Add page action",
+      "project": "dev-console",
+      "spec": "dev-console/cluster-customization.spec.ts"
+    }
+  ],
+  "tested_commit": "9c2fd63734abb3a3a23e4c02ae27fcbf95962e1b",
+  "verification_status": "unverified",
+  "verified_runs": 0
+}

@@ -1,7 +1,7 @@
 "use client";
 
 import { Severity, SeverityType } from "@patternfly/react-component-groups";
-import { Button } from "@patternfly/react-core";
+import { Button, Label, Tooltip } from "@patternfly/react-core";
 import { RhUiExternalLinkIcon } from "@patternfly/react-icons";
 import {
   InnerScrollContainer,
@@ -24,6 +24,8 @@ interface Props {
   suiteFilter: string;
   showLowSample: boolean;
   showCiOperator: boolean;
+  /** Filter to suites with a QE-agent fix patch (console repo only) */
+  onlyQeAgentFixes: boolean;
   onSelectSuite: (suite: SuiteStat) => void;
 }
 
@@ -50,12 +52,53 @@ function rateToLabel(rate: number): string {
   return "Critical";
 }
 
+/**
+ * Two-tier QE-agent badge — "Fix proposed" (green) when a patch targets the
+ * suite in ≥1 run, "QE-analyzed" (blue) when the agent analyzed it without
+ * proposing a fix for it. Null when the suite has no QE-agent data.
+ */
+function QeAgentBadge({ suite }: { suite: SuiteStat }) {
+  const qe = suite.qeAgent;
+  if (!qe) return null;
+  if (qe.patchRuns > 0) {
+    const statuses = [
+      ...new Set(
+        qe.runs
+          .filter((r) => r.hasPatch)
+          .map((r) => r.verificationStatus ?? "unknown")
+          .filter((s) => s.length > 0),
+      ),
+    ].join(", ");
+    return (
+      <Tooltip
+        content={`QE agent proposed a fix patch in ${qe.patchRuns} run(s) — verification: ${statuses || "unknown"}`}
+        position="top"
+      >
+        <Label color="green" isCompact>
+          Fix proposed
+        </Label>
+      </Tooltip>
+    );
+  }
+  return (
+    <Tooltip
+      content={`QE agent analyzed this suite in ${qe.analyzedIn} run(s) — no fix proposed for it`}
+      position="top"
+    >
+      <Label color="blue" isCompact>
+        QE-analyzed
+      </Label>
+    </Tooltip>
+  );
+}
+
 export function HeatmapTable({
   analysis,
   metric,
   suiteFilter,
   showLowSample,
   showCiOperator,
+  onlyQeAgentFixes,
   onSelectSuite,
 }: Props) {
   const [sortBy, setSortBy] = useState<ISortBy>({
@@ -73,6 +116,8 @@ export function HeatmapTable({
       if (!showLowSample && (s.appearedIn < 3 || s.distinctPRs < 2))
         return false;
       if (!showCiOperator && s.origin === "ci-operator") return false;
+      if (onlyQeAgentFixes && !(s.qeAgent && s.qeAgent.patchRuns > 0))
+        return false;
       if (
         suiteFilter &&
         !s.name.toLowerCase().includes(suiteFilter.toLowerCase())
@@ -232,6 +277,11 @@ export function HeatmapTable({
                     >
                       {suite.name.split("/").pop() ?? suite.name}
                     </Button>
+                    {suite.qeAgent && (
+                      <span style={{ marginLeft: 6 }}>
+                        <QeAgentBadge suite={suite} />
+                      </span>
+                    )}
                     {suite.name.includes("/") && (
                       <span
                         style={{

@@ -10,6 +10,12 @@ import { dptoolsUrl } from "@/lib/ci/links";
 import type { Repository } from "@/lib/ci/repository";
 import type { Analysis, DevVersionResult } from "@/lib/ci/types";
 import { JIRA } from "./constants";
+import {
+  QE_PATCH_INLINE_LIMIT,
+  qeFixStepInstructions,
+  qeVerificationText,
+  renderQePatchFacts,
+} from "./qePrompt";
 
 const UNHEALTHY_THRESHOLD = 0.1;
 
@@ -51,6 +57,11 @@ export function generateBulkTriagePrompt(
     (s) => s.unhealthyRate >= UNHEALTHY_THRESHOLD,
   );
 
+  /** Actionable suites that have QE-agent patches (even unverified). */
+  const qeSuites = actionable.filter(
+    (s) => (s.qeAgent?.patchRuns ?? 0) > 0 && s.qeAgent != null,
+  );
+
   const tableRows = actionable
     .map((s, i) => {
       const branches = s.branches.map(abbrev).join(", ");
@@ -59,6 +70,13 @@ export function generateBulkTriagePrompt(
         jobName: job.name,
         windowDays,
       });
+      const qePatchRuns = (s.qeAgent?.runs ?? []).filter((r) => r.hasPatch);
+      const qeCell =
+        qePatchRuns.length > 0
+          ? `${qePatchRuns.length} patch run(s) (${[
+              ...new Set(qePatchRuns.map(qeVerificationText)),
+            ].join("; ")})`
+          : "—";
       return (
         `| ${i + 1} ` +
         `| \`${escMd(s.name)}\` ` +
@@ -69,6 +87,7 @@ export function generateBulkTriagePrompt(
         `| ${s.appearedIn} ` +
         `| ${s.failedIn} ` +
         `| ${s.flakedIn} ` +
+        `| ${qeCell} ` +
         `| [search](${url}) |`
       );
     })
@@ -170,6 +189,28 @@ export function generateBulkTriagePrompt(
     ? `[ci-watcher]: <primary-branch> - <Suite name> has <Failure %>% failure rate`
     : `[ci-watcher]: ${job.branch} - <Suite name> has <Failure %>% failure rate`;
 
+  const qeSuitesSection =
+    qeSuites.length > 0
+      ? `\n## QE-agent fix artifacts\n\n` +
+        `The Console QE agent produced fix patches for **${qeSuites.length}** of the suites above (row numbers refer to the suite table). ` +
+        `Per suite, the first ${QE_PATCH_INLINE_LIMIT} distinct patches are inlined as diffs; further distinct patches are linked only.\n\n` +
+        qeSuites
+          .map((s) => {
+            const row = actionable.indexOf(s) + 1;
+            const patchRuns = (s.qeAgent?.runs ?? []).filter((r) => r.hasPatch);
+            return (
+              `### Row ${row} — \`${escMd(s.name)}\`\n\n` +
+              renderQePatchFacts(
+                patchRuns,
+                `Fix patches were proposed for this suite in **${patchRuns.length}** run(s) of this window.`,
+              )
+            );
+          })
+          .join("\n") +
+        "\n"
+      : "";
+  const hasQe = qeSuites.length > 0;
+
   return `# OCPBUGS bulk triage — ${repo.name} CI watcher
 
 You are triaging **${actionable.length}** ${repo.name} CI test suite(s) with an unhealthy rate ≥ ${UNHEALTHY_THRESHOLD * 100}%.
@@ -191,10 +232,12 @@ Use ONLY the data provided. Do not invent root causes or guess at fixes.
 ${branchVersionTableMd}
 ## Suite data (sorted by impact, highest unhealthy rate first)
 
-| # | Suite | Branch(es) | Unhealthy % | Failure % | Flake % | Runs | Failed | Flaked | dptools |
-| -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-${tableRows || "_(no suites meet the threshold)_"}
+The **QE fix** column lists how many runs produced a QE-agent fix patch for the suite (— when none). Patches may be unverified; see "QE-agent fix artifacts" below for details.
 
+| # | Suite | Branch(es) | Unhealthy % | Failure % | Flake % | Runs | Failed | Flaked | QE fix | dptools |
+| -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
+${tableRows || "_(no suites meet the threshold)_"}
+${qeSuitesSection}
 ---
 
 ## Decision rules
@@ -294,20 +337,32 @@ ${additionalFields}
 
 ---
 
-### Step 5 — final report
+${
+  hasQe
+    ? `### Step 5 — QE-agent fix proposals (suites with QE-agent patches only)
+
+For each suite in the "QE-agent fix artifacts" section, in suite-table order:
+
+${qeFixStepInstructions()}
+
+---
+
+`
+    : ""
+}### Step ${hasQe ? 6 : 5} — final report
 
 After all actions are complete, output this table:
 
-| # | Suite | Primary branch | JIRA version | Action taken | Issue key | Notes |
-| -- | -- | -- | -- | -- | -- | -- |
-| … | … | … | … | Created / Commented / Skipped | \`OCPBUGS-XXXXX\` or — | … |
+| # | Suite | Primary branch | JIRA version | Action taken | Issue key |${hasQe ? " Fix PR |" : ""} Notes |
+| -- | -- | -- | -- | -- | -- |${hasQe ? " -- |" : ""} -- |
+| … | … | … | … | Created / Commented / Skipped | \`OCPBUGS-XXXXX\` or — |${hasQe ? ' <PR URL> or "not approved / not requested" |' : ""} … |
 
 ---
 
 ## Constraints (enforce for every suite)
 
 - Process suites in table order (row 1 first).
-- **Never write to JIRA without explicit user approval (Step 3).**
+- **Never write to JIRA without explicit user approval (Step 3).**${hasQe ? "\n- **Never open a PR without explicit user approval (Step 5).**\n- Do not present QE-agent patches as verified fixes — always state their verification status." : ""}
 - Do not link to unrelated issues.
 - Do not assert root causes.
 - Do not file more than one bug per suite.

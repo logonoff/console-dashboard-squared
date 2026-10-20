@@ -9,6 +9,11 @@
  *   - failedIn = runs where >=1 case had final outcome "fail"
  *   - flakedIn = runs with no hard failure but >=1 flaked case
  *   - failedIn and flakedIn are mutually exclusive; unhealthyRate <= 1.
+ *
+ * QE-agent join: each run's qeAgent artifacts (console only) are narrowed to
+ * the suite via the manifest's spec fields, producing SuiteStat.qeAgent with
+ * analyzedIn (suite in classification[]), patchRuns (patch targets the
+ * suite), and the newest-first per-run details.
  */
 
 import type { Repository } from "./repository";
@@ -20,6 +25,7 @@ import type {
   CellState,
   FailureMessageBucket,
   JobRef,
+  QeAgentSuiteRun,
   RunResult,
   SuiteStat,
   TopCase,
@@ -119,6 +125,8 @@ export function aggregate(
       string,
       { failedIn: number; messages: string[] }
     >();
+    // QE-agent runs mentioning this suite (analyzed or patch-targeted)
+    const qeRuns: QeAgentSuiteRun[] = [];
 
     // Derive searchTerm (file attr if present, else name)
     let searchTerm = suiteName;
@@ -130,6 +138,32 @@ export function aggregate(
         continue;
       }
       cells[build.id] = cellState(run, suiteName);
+
+      // QE-agent join — independent of junit status; runs are newest-first
+      const qe = run.qeAgent;
+      if (qe) {
+        const cls = qe.classification.filter((c) => c.spec === suiteName);
+        const targeted = qe.targets.some((t) => t.spec === suiteName);
+        if (cls.length > 0 || targeted) {
+          qeRuns.push({
+            buildId: build.id,
+            startedIso: build.startedIso,
+            spyglassUrl: build.spyglassUrl,
+            prNumber: build.prNumber,
+            classifications: cls,
+            hasPatch: targeted && qe.patchPath != null,
+            verificationStatus: qe.verificationStatus,
+            verifiedRuns: qe.verifiedRuns,
+            reason: qe.reason,
+            testedCommit: qe.testedCommit,
+            manifestPath: qe.manifestPath,
+            analysisPath: qe.analysisPath,
+            patchPath: qe.patchPath,
+            evidenceDirPath: qe.evidenceDirPath,
+            patchContent: targeted ? qe.patchContent : null,
+          });
+        }
+      }
 
       if (run.status !== "analyzed") continue;
       const suite = run.suites.find((s) => s.name === suiteName);
@@ -211,6 +245,16 @@ export function aggregate(
       totalPRs: totalPRSet.size,
       cells,
       branches: [...branchSet].sort(),
+      ...(qeRuns.length > 0
+        ? {
+            qeAgent: {
+              analyzedIn: qeRuns.filter((r) => r.classifications.length > 0)
+                .length,
+              patchRuns: qeRuns.filter((r) => r.hasPatch).length,
+              runs: qeRuns,
+            },
+          }
+        : {}),
     });
   }
 

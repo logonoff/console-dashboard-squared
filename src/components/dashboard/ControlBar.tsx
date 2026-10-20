@@ -49,6 +49,8 @@ interface Props {
   onShowLowSampleChange: (v: boolean) => void;
   showCiOperator: boolean;
   onShowCiOperatorChange: (v: boolean) => void;
+  onlyQeAgentFixes: boolean;
+  onOnlyQeAgentFixesChange: (v: boolean) => void;
   loading: boolean;
   onRefresh: () => void;
   onForceRefresh: () => void;
@@ -270,6 +272,8 @@ export function ControlBar({
   onShowLowSampleChange,
   showCiOperator,
   onShowCiOperatorChange,
+  onlyQeAgentFixes,
+  onOnlyQeAgentFixesChange,
   loading,
   onRefresh,
   onForceRefresh,
@@ -412,6 +416,23 @@ export function ControlBar({
                 />
               </Tooltip>
             </ToolbarItem>
+            {selectedRepo.repo === "openshift/console" && view === "table" && (
+              <ToolbarItem>
+                <Tooltip
+                  content="Only show suites for which the QE agent produced a fix patch (even if unverified)"
+                  position="bottom"
+                >
+                  <Switch
+                    label="QE-agent fixes only"
+                    isChecked={onlyQeAgentFixes}
+                    onChange={(_e, checked) =>
+                      onOnlyQeAgentFixesChange(checked)
+                    }
+                    aria-label="Filter suites with QE-agent fixes"
+                  />
+                </Tooltip>
+              </ToolbarItem>
+            )}
           </ToolbarGroup>
         )}
 
