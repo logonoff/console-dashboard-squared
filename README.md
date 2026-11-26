@@ -62,18 +62,18 @@ curl --fail --get 'http://localhost:3000/api/crp-timings/graph' \
   --output crp-loads.png
 ```
 
-| Parameter | Default | Meaning |
-|---|---|---|
-| `job` | Required | Full Console Prow job name, validated against the catalog; repeat for combined trends (up to 64 jobs) |
-| `view` | `trend` | `trend` or `loads`; loads without a build selects the newest run with timings in the window |
-| `days` | `14` | Run window, 1–90 days; up to 32 history pages and the newest 512 runs |
-| `metric` | `sum` | Exact timing name, e.g. `LoadingBox:DashboardsPage` |
-| `hideWithoutTimings` | `0` | `1` hides runs missing the selected metric in the trend |
-| `pr`, `buildId` | — | Supply together for a specific build; requires `view=loads`; keep build IDs as strings |
-| `retry` | Latest available | Original attempt = `0`, retries = `1` and up; requires `view=loads` |
-| `width`, `height` | `1200`, `600` | PNG dimensions; width 640–2400, height 320–1400 |
-| `force` | `0` | `1` bypasses cached runs and timing artifacts |
-| `repo` | `openshift/console` | Only Console is supported |
+| Parameter            | Default             | Meaning                                                                                               |
+| -------------------- | ------------------- | ----------------------------------------------------------------------------------------------------- |
+| `job`                | Required            | Full Console Prow job name, validated against the catalog; repeat for combined trends (up to 64 jobs) |
+| `view`               | `trend`             | `trend` or `loads`; loads without a build selects the newest run with timings in the window           |
+| `days`               | `14`                | Run window, 1–90 days; up to 32 history pages and the newest 512 runs                                 |
+| `metric`             | `sum`               | Exact timing name, e.g. `LoadingBox:DashboardsPage`                                                   |
+| `hideWithoutTimings` | `0`                 | `1` hides runs missing the selected metric in the trend                                               |
+| `pr`, `buildId`      | —                   | Supply together for a specific build; requires `view=loads`; keep build IDs as strings                |
+| `retry`              | Latest available    | Original attempt = `0`, retries = `1` and up; requires `view=loads`                                   |
+| `width`, `height`    | `1200`, `600`       | PNG dimensions; width 640–2400, height 320–1400                                                       |
+| `force`              | `0`                 | `1` bypasses cached runs and timing artifacts                                                         |
+| `repo`               | `openshift/console` | Only Console is supported                                                                             |
 
 Trend timestamps use UTC. If the history page or run limit is reached, the API still returns a PNG, adds “History truncated” to its subtitle, and sets `X-CI-History-Truncated: true`. `X-CI-Runs-Analyzed` reports the number of runs checked. Complete exports set the truncation header to `false`.
 
@@ -81,14 +81,14 @@ Invalid inputs return JSON with HTTP 400; missing timings, metrics, retries, or 
 
 ## Environment variables
 
-| Name | Default | Purpose |
-|---|---|---|
-| `CI_CACHE_DIR` | `os.tmpdir()/console-dashboard-squared-cache` | Filesystem cache root |
-| `CI_MAX_CONCURRENCY` | `6` | Parallel GCS fetches inside `/api/analyze` |
-| `CI_ANALYZE_BATCH` | `8` | Max build IDs per `/api/analyze` POST |
-| `CI_CLIENT_CONCURRENCY` | `4` | Parallel `/api/analyze` calls from the browser |
-| `GITHUB_TOKEN` | — | Raises GitHub unauthenticated rate limit (60 req/hr) |
-| `GOOGLE_ACCESS_TOKEN` | — | Google OAuth2 bearer token for GCS. Falls back to `gcloud auth print-access-token` when unset. |
+| Name                    | Default                                       | Purpose                                                                                        |
+| ----------------------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `CI_CACHE_DIR`          | `os.tmpdir()/console-dashboard-squared-cache` | Filesystem cache root                                                                          |
+| `CI_MAX_CONCURRENCY`    | `6`                                           | Parallel GCS fetches inside `/api/analyze`                                                     |
+| `CI_ANALYZE_BATCH`      | `8`                                           | Max build IDs per `/api/analyze` POST                                                          |
+| `CI_CLIENT_CONCURRENCY` | `4`                                           | Parallel `/api/analyze` calls from the browser                                                 |
+| `GITHUB_TOKEN`          | —                                             | Raises GitHub unauthenticated rate limit (60 req/hr)                                           |
+| `GOOGLE_ACCESS_TOKEN`   | —                                             | Google OAuth2 bearer token for GCS. Falls back to `gcloud auth print-access-token` when unset. |
 
 ### Optional GCS authentication
 

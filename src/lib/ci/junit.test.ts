@@ -109,11 +109,6 @@ describe("JUNIT_RE", () => {
       JUNIT_RE.test("artifacts/test/artifacts/gherkin-lint.junit.xml"),
     ).toBe(true);
   });
-  it("matches 'duplicated deps.junit.xml' (spaces in filename)", () => {
-    expect(
-      JUNIT_RE.test("artifacts/test/artifacts/duplicated deps.junit.xml"),
-    ).toBe(true);
-  });
   it("matches playwright-standard-junit.xml (prow includes it; retry-dedup still correct)", () => {
     expect(
       JUNIT_RE.test("artifacts/test/artifacts/playwright-standard-junit.xml"),

@@ -169,6 +169,7 @@ Prow build IDs (e.g. `2097707370711879680`) exceed `Number.MAX_SAFE_INTEGER`. Al
 `/api/dev-version` finds the in-development version: the lowest-numbered release branch whose HEAD SHA matches `main` on GitHub. Currently: `release-5.1` → version `5.1`.
 
 Bug version selection:
+
 - `main` → `5.1.0` (dev version + `.0`)
 - `release-X.Y >= devVersion` → `X.Y.0`
 - `release-X.Y < devVersion` → **`X.Y.z`** (z-stream; it is a maintenance branch)
@@ -187,14 +188,14 @@ Prow HTML and GCS object downloads send no CORS headers. Everything goes through
 
 ## Environment variables
 
-| Name | Default | Purpose |
-|---|---|---|
-| `CI_CACHE_DIR` | `os.tmpdir()/console-dashboard-squared-cache` | Filesystem cache root |
-| `CI_MAX_CONCURRENCY` | `6` | Parallel GCS fetches inside `/api/analyze` |
-| `CI_ANALYZE_BATCH` | `8` | Max build IDs per `/api/analyze` POST |
-| `CI_CLIENT_CONCURRENCY` | `4` | Parallel `/api/analyze` calls from the browser |
-| `GITHUB_TOKEN` | — | Raises GitHub unauthenticated 60 req/hr limit |
-| `GOOGLE_ACCESS_TOKEN` | — | Google OAuth2 bearer token for GCS. Falls back to `gcloud auth print-access-token` when unset. |
+| Name                    | Default                                       | Purpose                                                                                        |
+| ----------------------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `CI_CACHE_DIR`          | `os.tmpdir()/console-dashboard-squared-cache` | Filesystem cache root                                                                          |
+| `CI_MAX_CONCURRENCY`    | `6`                                           | Parallel GCS fetches inside `/api/analyze`                                                     |
+| `CI_ANALYZE_BATCH`      | `8`                                           | Max build IDs per `/api/analyze` POST                                                          |
+| `CI_CLIENT_CONCURRENCY` | `4`                                           | Parallel `/api/analyze` calls from the browser                                                 |
+| `GITHUB_TOKEN`          | —                                             | Raises GitHub unauthenticated 60 req/hr limit                                                  |
+| `GOOGLE_ACCESS_TOKEN`   | —                                             | Google OAuth2 bearer token for GCS. Falls back to `gcloud auth print-access-token` when unset. |
 
 ### Optional GCS authentication
 
