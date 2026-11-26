@@ -22,15 +22,15 @@ Read-only dashboard for analyzing flaky and failing junit test suites across Ope
 - **PatternFly** — `@patternfly/react-core`, `@patternfly/react-icons`, `@patternfly/patternfly` (CSS), `@patternfly/react-styles`
 - **`fast-xml-parser`** — junit parsing, zero runtime deps, Vercel-safe
 - **vitest** — unit tests
-- **Biome** — lint/format. No ESLint.
+- **Oxlint / Oxfmt** — lint/format. No ESLint.
 
 ## Running
 
 ```sh
 pnpm dev          # dev server on :3000
 pnpm build        # production build
-pnpm lint         # Biome check
-pnpm format       # Biome format --write
+pnpm lint         # oxlint
+pnpm format       # oxfmt (writes in place)
 pnpm test         # vitest (offline, uses fixtures)
 NET=1 pnpm test   # + network-gated integration tests
 ```

@@ -15,18 +15,31 @@ import { generateBulkTriagePrompt } from "@/lib/jira/bulkPrompt";
 import { GET } from "./route";
 
 const cache = vi.hoisted(() => ({
-  get: vi.fn(),
-  set: vi.fn(),
-  getOrLoad: vi.fn(),
+  get: vi.fn<() => Promise<undefined>>(),
+  set: vi.fn<(key: string, value: unknown, ttl: unknown) => Promise<void>>(),
+  getOrLoad:
+    vi.fn<
+      (key: unknown, ttl: unknown, load: () => unknown) => Promise<unknown>
+    >(),
 }));
 vi.mock("@/lib/cache", () => ({ getCache: () => cache }));
-vi.mock("@/lib/ci/catalog", () => ({ fetchCatalog: vi.fn() }));
-vi.mock("@/lib/ci/prow", () => ({ fetchBuildsInWindow: vi.fn() }));
-vi.mock("@/lib/ci/analyze", () => ({ analyzeBuild: vi.fn() }));
-vi.mock("@/lib/ci/aggregate", () => ({ aggregate: vi.fn() }));
-vi.mock("@/lib/ci/devVersion", () => ({ resolveDevVersion: vi.fn() }));
+vi.mock("@/lib/ci/catalog", () => ({
+  fetchCatalog: vi.fn<typeof fetchCatalog>(),
+}));
+vi.mock("@/lib/ci/prow", () => ({
+  fetchBuildsInWindow: vi.fn<typeof fetchBuildsInWindow>(),
+}));
+vi.mock("@/lib/ci/analyze", () => ({
+  analyzeBuild: vi.fn<typeof analyzeBuild>(),
+}));
+vi.mock("@/lib/ci/aggregate", () => ({
+  aggregate: vi.fn<typeof aggregate>(),
+}));
+vi.mock("@/lib/ci/devVersion", () => ({
+  resolveDevVersion: vi.fn<typeof resolveDevVersion>(),
+}));
 vi.mock("@/lib/jira/bulkPrompt", () => ({
-  generateBulkTriagePrompt: vi.fn(),
+  generateBulkTriagePrompt: vi.fn<typeof generateBulkTriagePrompt>(),
 }));
 
 const job = "pull-ci-openshift-console-main-e2e-gcp-console";

@@ -163,7 +163,8 @@ function JobSelect({
   disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const now = Date.now();
+  // Snapshot at mount: staleness is a 30-day threshold, per-render drift is irrelevant.
+  const [now] = useState(Date.now);
   const STALE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
   return (

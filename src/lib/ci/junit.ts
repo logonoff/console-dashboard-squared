@@ -69,7 +69,7 @@ function attr(obj: Record<string, unknown>, name: string): string {
 // Message normalisation
 // ---------------------------------------------------------------------------
 
-// biome-ignore lint/suspicious/noControlCharactersInRegex: stripping ANSI
+// oxlint-disable-next-line eslint/no-control-regex -- stripping ANSI control codes
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
 
 function normaliseMessage(raw: string | null): string | null {
@@ -155,11 +155,8 @@ function parseSuite(
     const classname = attr(tc, "classname") || null;
     const timeSec = parseFloat(attr(tc, "time")) || 0;
 
-    // biome-ignore lint/complexity/useLiteralKeys: xml element names
     const failures = (tc["failure"] as Array<Record<string, unknown>>) ?? [];
-    // biome-ignore lint/complexity/useLiteralKeys: xml element names
     const errors = (tc["error"] as Array<Record<string, unknown>>) ?? [];
-    // biome-ignore lint/complexity/useLiteralKeys: xml element names
     const skipped = tc["skipped"] !== undefined && tc["skipped"] !== null;
 
     let outcome: CaseOutcome = "pass";

@@ -10,34 +10,54 @@ export interface CatalogState {
   error: string | null;
 }
 
-export function useCatalog(repo: Repository): CatalogState {
-  const [branches, setBranches] = useState<BranchEntry[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+interface FetchState<T> {
+  /** Dependency combination the payload belongs to; mismatch means stale. */
+  key: string;
+  payload: T | null;
+  error: string | null;
+}
+
+function useFetch<T>(key: string, url: string): FetchState<T> {
+  const [state, setState] = useState<FetchState<T>>({
+    key,
+    payload: null,
+    error: null,
+  });
 
   useEffect(() => {
+    // Empty key = no fetch (e.g. useJobs with no branch selected).
+    if (!key) return;
     let cancelled = false;
-    setLoading(true);
-    fetch(`/api/branches?repo=${encodeURIComponent(repo.repo)}`)
+    fetch(url)
       .then((r) => r.json())
       .then((data) => {
-        if (!cancelled) {
-          setBranches(data.branches ?? []);
-          setLoading(false);
-        }
+        if (!cancelled) setState({ key, payload: data as T, error: null });
       })
       .catch((err) => {
-        if (!cancelled) {
-          setError(String(err));
-          setLoading(false);
-        }
+        if (!cancelled) setState({ key, payload: null, error: String(err) });
       });
     return () => {
       cancelled = true;
     };
-  }, [repo.repo]);
+  }, [key, url]);
 
-  return { branches, loading, error };
+  return state.key === key ? state : { key, payload: null, error: null };
+}
+
+function isLoading<T>(state: FetchState<T>): boolean {
+  return state.payload === null && state.error === null;
+}
+
+export function useCatalog(repo: Repository): CatalogState {
+  const state = useFetch<{ branches?: BranchEntry[] }>(
+    repo.repo,
+    `/api/branches?repo=${encodeURIComponent(repo.repo)}`,
+  );
+  return {
+    branches: state.payload?.branches ?? [],
+    loading: isLoading(state),
+    error: state.error,
+  };
 }
 
 export function useJobs(
@@ -48,37 +68,15 @@ export function useJobs(
   loading: boolean;
   error: string | null;
 } {
-  const [jobs, setJobs] = useState<JobRef[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!branch) {
-      setJobs([]);
-      return;
-    }
-    let cancelled = false;
-    setLoading(true);
-    fetch(
-      `/api/jobs?branch=${encodeURIComponent(branch)}&repo=${encodeURIComponent(repo.repo)}`,
-    )
-      .then((r) => r.json())
-      .then((data) => {
-        if (!cancelled) {
-          setJobs(data.jobs ?? []);
-          setLoading(false);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setError(String(err));
-          setLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [branch, repo.repo]);
-
-  return { jobs, loading, error };
+  const key = branch ? `${repo.repo}\n${branch}` : "";
+  const state = useFetch<{ jobs?: JobRef[] }>(
+    key,
+    `/api/jobs?branch=${encodeURIComponent(branch ?? "")}&repo=${encodeURIComponent(repo.repo)}`,
+  );
+  if (!branch) return { jobs: [], loading: false, error: null };
+  return {
+    jobs: state.payload?.jobs ?? [],
+    loading: isLoading(state),
+    error: state.error,
+  };
 }

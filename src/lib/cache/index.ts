@@ -146,6 +146,5 @@ export function getCache(): Cache {
   if (!g[CACHE_SYMBOL]) {
     g[CACHE_SYMBOL] = new LayeredCache();
   }
-  // biome-ignore lint/style/noNonNullAssertion: we just set it above
   return g[CACHE_SYMBOL]!;
 }

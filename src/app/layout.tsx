@@ -15,7 +15,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     // className before React hydrates, causing an intentional mismatch.
     <html lang="en" className="pf-v6-theme-glass" suppressHydrationWarning>
       <body>
-        {/* biome-ignore lint/security/noDangerouslySetInnerHtml: theme bootstrap must run before first paint */}
+        {/* Theme bootstrap must run before first paint to avoid a flash of the wrong theme. */}
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOTSTRAP }} />
         <ThemeSync />
         <AppShell>{children}</AppShell>

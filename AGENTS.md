@@ -32,7 +32,7 @@ Read-only dashboard for analyzing flaky/failing junit test suites across OpenShi
 - **PatternFly 6.6.1** — `@patternfly/react-core`, `@patternfly/react-icons`, `@patternfly/patternfly` (CSS), `@patternfly/react-styles`. `@patternfly/react-charts` 8.6.1 uses its ECharts entry point with the `echarts` peer installed; timing charts load on demand.
 - **`fast-xml-parser` v5** — junit parsing, zero runtime deps, Vercel-safe
 - **vitest v5** — unit tests (`pnpm test`; `NET=1 pnpm test` enables network-gated tests)
-- **Biome 2.5.12** — lint/format (`pnpm lint` / `pnpm format`). No ESLint.
+- **Oxlint 1.95 / Oxfmt 0.80** — lint/format (`pnpm lint` / `pnpm format`). No ESLint.
 
 ## Next.js 16 conventions — must know
 
@@ -41,7 +41,7 @@ Read-only dashboard for analyzing flaky/failing junit test suites across OpenShi
 - Global `PageProps<'/'>`, `LayoutProps<'/'>`, `RouteContext<'/api/…'>` helpers — no import.
 - GET route handlers are **uncached by default**. No `force-dynamic` needed.
 - `middleware.ts` → `proxy.ts` (nodejs runtime only). We have neither.
-- `next lint` is removed; linting is Biome.
+- `next lint` is removed; linting is Oxlint.
 - Turbopack is default for `dev` and `build`. Webpack config would break the build.
 
 ## File layout
@@ -218,8 +218,8 @@ scrape in [prow.ts](src/lib/ci/prow.ts) cannot run.
 ```sh
 pnpm dev          # dev server on :3000
 pnpm build        # production build
-pnpm lint         # Biome check
-pnpm format       # Biome format --write
+pnpm lint         # oxlint
+pnpm format       # oxfmt (writes in place)
 pnpm test         # vitest (offline, uses fixtures)
 NET=1 pnpm test   # + network-gated integration tests
 ```

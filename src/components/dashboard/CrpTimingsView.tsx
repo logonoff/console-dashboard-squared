@@ -71,6 +71,7 @@ function TimingChart({
     return () => observer.disconnect();
   }, []);
   return (
+    // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- ECharts renders the chart into this container; a real <img> would lose interactivity
     <div ref={ref} className={styles.chart} role="img" aria-label={label}>
       {width > 0 && (
         <Charts
@@ -135,10 +136,7 @@ export function CrpTimingsView({
     () => crpTrendOption(trendRows, activeMetric),
     [trendRows, activeMetric],
   );
-  const loadOption = useMemo(
-    () => crpLoadOption(attempt, activeMetric),
-    [attempt, activeMetric],
-  );
+  const loadOption = crpLoadOption(attempt, activeMetric);
 
   const trendParams = new URLSearchParams({
     view: "trend",

@@ -262,8 +262,8 @@ export function DashboardClient() {
     ],
   );
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: windowDays is captured by doRun
   useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- doRun must reset fetch state before starting the async load
     if (selectedJob) doRun(false);
     return () => {
       prefetchRef.current?.abort();

@@ -16,17 +16,24 @@ import type { Build, CrpTimingResult } from "@/lib/ci/types";
 import { GET } from "./route";
 
 const cache = vi.hoisted(() => ({
-  get: vi.fn(),
-  set: vi.fn(),
-  getOrLoad: vi.fn(),
+  get: vi.fn<(key: string) => Promise<unknown>>(),
+  set: vi.fn<(key: string, value: unknown, ttl: unknown) => Promise<void>>(),
+  getOrLoad:
+    vi.fn<
+      (key: unknown, ttl: unknown, load: () => unknown) => Promise<unknown>
+    >(),
 }));
 vi.mock("@/lib/cache", () => ({ getCache: () => cache }));
-vi.mock("@/lib/ci/catalog", () => ({ fetchCatalog: vi.fn() }));
-vi.mock("@/lib/ci/prow", () => ({ fetchBuildsInWindow: vi.fn() }));
-vi.mock("@/lib/ci/gcs", () => ({ gcsGetText: vi.fn() }));
+vi.mock("@/lib/ci/catalog", () => ({
+  fetchCatalog: vi.fn<typeof fetchCatalog>(),
+}));
+vi.mock("@/lib/ci/prow", () => ({
+  fetchBuildsInWindow: vi.fn<typeof fetchBuildsInWindow>(),
+}));
+vi.mock("@/lib/ci/gcs", () => ({ gcsGetText: vi.fn<typeof gcsGetText>() }));
 vi.mock("@/lib/ci/crp", async (original) => ({
   ...(await original<object>()),
-  fetchCrpTimings: vi.fn(),
+  fetchCrpTimings: vi.fn<typeof fetchCrpTimings>(),
 }));
 
 const job = "pull-ci-openshift-console-main-e2e-gcp-console";

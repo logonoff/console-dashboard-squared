@@ -1,8 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GET } from "./route";
 
-const { bulkPromptGET } = vi.hoisted(() => ({ bulkPromptGET: vi.fn() }));
-const { crpGraphGET } = vi.hoisted(() => ({ crpGraphGET: vi.fn() }));
+const { bulkPromptGET } = vi.hoisted(() => ({
+  bulkPromptGET: vi.fn<(req: Request) => Promise<Response>>(),
+}));
+const { crpGraphGET } = vi.hoisted(() => ({
+  crpGraphGET: vi.fn<(req: Request) => Promise<Response>>(),
+}));
 vi.mock("@/app/api/bulk-prompt/route", () => ({ GET: bulkPromptGET }));
 vi.mock("@/app/api/crp-timings/graph/route", () => ({ GET: crpGraphGET }));
 

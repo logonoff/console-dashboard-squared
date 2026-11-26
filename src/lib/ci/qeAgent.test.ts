@@ -8,7 +8,7 @@ import {
   parseQeAgentResult,
 } from "./qeAgent";
 
-vi.mock("./gcs", () => ({ gcsGetText: vi.fn() }));
+vi.mock("./gcs", () => ({ gcsGetText: vi.fn<typeof gcsGetText>() }));
 
 const manifestJson = readFileSync(
   path.join(__dirname, "__fixtures__/console-flake-result.json"),

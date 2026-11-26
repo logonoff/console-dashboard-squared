@@ -43,13 +43,13 @@ export function ShareGraphButton({
       >
         Share
       </Button>
-      <span role="status">
+      <output>
         {current
           ? current.copied
             ? "URL copied"
             : "Could not copy. Copy the URL below."
           : ""}
-      </span>
+      </output>
       {current && !current.copied && (
         <ClipboardCopy isReadOnly aria-label={`${label} URL`}>
           {current.url}

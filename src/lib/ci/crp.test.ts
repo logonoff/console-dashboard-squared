@@ -5,7 +5,10 @@ import { CRP_TEST_PREFIX, fetchCrpTimings, parseCrpBuild } from "./crp";
 import { parseCrpTimings, summarizeTiming, timingDuration } from "./crpTimings";
 import { gcsGetText, gcsListAll } from "./gcs";
 
-vi.mock("./gcs", () => ({ gcsGetText: vi.fn(), gcsListAll: vi.fn() }));
+vi.mock("./gcs", () => ({
+  gcsGetText: vi.fn<typeof gcsGetText>(),
+  gcsListAll: vi.fn<typeof gcsListAll>(),
+}));
 
 const fixture = readFileSync(
   path.join(__dirname, "__fixtures__/crp-blame-timings.json"),
@@ -82,7 +85,7 @@ describe("CRP timing parsing and statistics", () => {
     '[[{"name":"","duration":1}]]',
     "[[null]]",
   ])("rejects malformed timing data: %s", (text) => {
-    expect(() => parseCrpTimings(text)).toThrow();
+    expect(() => parseCrpTimings(text)).toThrow(/CRP|JSON/);
   });
 });
 
@@ -179,6 +182,6 @@ describe("CRP build validation", () => {
     { ...build, result: "UNKNOWN" },
     null,
   ])("rejects invalid build %j", (value) => {
-    expect(() => parseCrpBuild(value, job)).toThrow();
+    expect(() => parseCrpBuild(value, job)).toThrow(/Invalid|Build prefix/);
   });
 });
