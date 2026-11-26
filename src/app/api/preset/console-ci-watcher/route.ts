@@ -12,8 +12,11 @@ async function fetchTrendSvg(req: Request): Promise<string | null> {
   try {
     const url = new URL(`/api/crp-timings/graph?${CRP_TREND_QUERY}`, req.url);
     const res = await crpGraphGET(new Request(url, req));
-    if (!res.ok) return null;
-    const svg = (await res.text()).trim();
+    if (!res.ok) {
+      return null;
+    }
+    const text = await res.text();
+    const svg = text.trim();
     return svg.startsWith("<svg") ? svg : null;
   } catch {
     return null;
@@ -33,7 +36,9 @@ export async function GET(req: Request) {
     bulkPromptGET(new Request(url, req)),
     fetchTrendSvg(req),
   ]);
-  if (!res.ok) return res;
+  if (!res.ok) {
+    return res;
+  }
 
   const prompt = await res.text();
   const chartSection = svg

@@ -43,7 +43,9 @@ export const REPOSITORIES: Record<string, Repository> = {
  * Returns null if the slug is not in REPOSITORIES.
  */
 export function parseRepoParam(slug: string | null): Repository | null {
-  if (!slug) return null;
+  if (!slug) {
+    return null;
+  }
   return REPOSITORIES[slug] ?? null;
 }
 
@@ -52,7 +54,7 @@ export function parseRepoParam(slug: string | null): Repository | null {
 // ---------------------------------------------------------------------------
 
 function escapeRe(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return s.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 }
 
 /** "openshift" from "openshift/console" */

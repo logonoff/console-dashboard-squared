@@ -18,6 +18,7 @@ import { useCrpTimings } from "@/hooks/useCrpTimings";
 import { useRunAnalysis } from "@/hooks/useRunAnalysis";
 import { checkCrpTimingAvailability } from "@/lib/ci/crpTimingAvailability";
 import { hasCrpTimingData } from "@/lib/ci/crpTimings";
+import { signalAborted } from "@/lib/abort";
 import { downloadCsv, generateCsv } from "@/lib/ci/csv";
 import {
   aggregateJobPattern,
@@ -62,7 +63,7 @@ const CrpTimingsView = dynamic(
 
 async function getBuilds(url: string, signal: AbortSignal): Promise<Build[]> {
   const response = await fetch(url, { signal });
-  const data: { builds?: Build[]; error?: string } = await response.json();
+  const data = (await response.json()) as { builds?: Build[]; error?: string };
   if (!response.ok || !data.builds) {
     throw new Error(data.error ?? `Runs: HTTP ${response.status}`);
   }
@@ -84,15 +85,18 @@ export function DashboardClient() {
 
   // Job suffixes common to ALL branches (intersection) — available in aggregate mode
   const aggregateJobs = useMemo<JobRef[]>(() => {
-    if (branches.length === 0) return [];
+    if (branches.length === 0) {
+      return [];
+    }
     const suffixSets = branches.map(
       (b) => new Set(b.jobs.map((j) => j.suffix)),
     );
-    const [first, ...rest] = suffixSets;
+    const first = suffixSets.at(0);
+    const rest = suffixSets.slice(1);
     const common = [...(first ?? [])].filter((s) =>
       rest.every((set) => set.has(s)),
     );
-    return common.sort().map((suffix) => ({
+    return common.toSorted().map((suffix) => ({
       branch: AGGREGATE_BRANCH,
       suffix,
       name: suffix, // used as the select option value
@@ -120,8 +124,9 @@ export function DashboardClient() {
   // Selected suite (drawer)
   const [selectedSuite, setSelectedSuite] = useState<SuiteStat | null>(null);
   // Clicking the same suite again closes the drawer.
-  const toggleSuite = (suite: SuiteStat) =>
+  const toggleSuite = (suite: SuiteStat) => {
     setSelectedSuite((prev) => (prev?.name === suite.name ? null : suite));
+  };
 
   // Dev version
   const [devVersion, setDevVersion] =
@@ -129,7 +134,9 @@ export function DashboardClient() {
   useEffect(() => {
     fetch(`/api/dev-version?repo=${encodeURIComponent(selectedRepo.repo)}`)
       .then((r) => r.json())
-      .then((d) => setDevVersion(d))
+      .then((d: unknown) => {
+        setDevVersion(d as DevVersionResult);
+      })
       .catch(() => {});
   }, [selectedRepo.repo]);
 
@@ -159,7 +166,9 @@ export function DashboardClient() {
     : null;
 
   const jobsToAnalyze = useMemo(() => {
-    if (!selectedJob) return [];
+    if (!selectedJob) {
+      return [];
+    }
     return selectedBranch === AGGREGATE_BRANCH
       ? branches.flatMap((branch) =>
           branch.jobs.filter((job) => job.suffix === selectedJob.suffix),
@@ -174,13 +183,15 @@ export function DashboardClient() {
   });
   const hasCrpTimings =
     selectedRepo.repo === "openshift/console" &&
-    !!selectedJob &&
+    Boolean(selectedJob) &&
     crpAvailability.key === availabilityKey &&
     crpAvailability.available;
 
   const doRun = useCallback(
     async (force = false) => {
-      if (!selectedJob) return;
+      if (!selectedJob) {
+        return;
+      }
       prefetchRef.current?.abort();
       const controller = new AbortController();
       prefetchRef.current = controller;
@@ -218,33 +229,39 @@ export function DashboardClient() {
           effectiveJob = selectedJob;
         }
 
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted) {
+          return;
+        }
         if (isTimings) {
           const timings = await runTimings(combinedBuilds, force);
-          if (!controller.signal.aborted && timings) {
+          if (!signalAborted(controller.signal) && timings) {
             const available = hasCrpTimingData(timings.results);
             setCrpAvailability({ key: availabilityKey, available });
-            if (!available) setView("table");
+            if (!available) {
+              setView("table");
+            }
           }
         } else {
           run(effectiveJob, combinedBuilds, windowDays, selectedRepo, force);
           if (selectedRepo.repo === "openshift/console") {
             // This probe runs alongside junit analysis; it reuses the timing cache.
-            checkCrpTimingAvailability(
-              combinedBuilds,
-              controller.signal,
-              force,
-            ).then((available) => {
-              if (!controller.signal.aborted)
-                setCrpAvailability({ key: availabilityKey, available });
-            });
+            checkCrpTimingAvailability(combinedBuilds, controller.signal, force)
+              .then((available) => {
+                if (!signalAborted(controller.signal)) {
+                  setCrpAvailability({ key: availabilityKey, available });
+                }
+              })
+              .catch(() => {});
           }
         }
       } catch (err) {
-        if (!controller.signal.aborted)
+        if (!signalAborted(controller.signal)) {
           setFetchError(err instanceof Error ? err.message : String(err));
+        }
       } finally {
-        if (prefetchRef.current === controller) setPendingFetch(false);
+        if (prefetchRef.current === controller) {
+          setPendingFetch(false);
+        }
       }
     },
     [
@@ -263,14 +280,16 @@ export function DashboardClient() {
   );
 
   useEffect(() => {
-    // oxlint-disable-next-line react/set-state-in-effect -- doRun must reset fetch state before starting the async load
-    if (selectedJob) doRun(false);
+    if (selectedJob) {
+      // oxlint-disable-next-line react/set-state-in-effect -- doRun must reset fetch state before starting the async load
+      void doRun(false);
+    }
     return () => {
       prefetchRef.current?.abort();
       cancelTimings();
       cancel();
     };
-  }, [selectedJob, windowDays, doRun, cancelTimings, cancel]);
+  }, [selectedJob, doRun, cancelTimings, cancel]);
 
   const clearSelection = (clearAvailability = true) => {
     prefetchRef.current?.abort();
@@ -281,14 +300,17 @@ export function DashboardClient() {
     setSelectedSuite(null);
     if (clearAvailability) {
       setCrpAvailability({ key: "", available: false });
-      if (view === "timings") setView("table");
+      if (view === "timings") {
+        setView("table");
+      }
     }
   };
 
   const handleRepoChange = (repo: Repository) => {
     clearSelection();
-    if (repo.repo !== "openshift/console" && view === "timings")
+    if (repo.repo !== "openshift/console" && view === "timings") {
       setView("table");
+    }
     // QE-agent artifacts only exist for openshift/console runs
     setOnlyQeAgentFixes(false);
     setSelectedRepo(repo);
@@ -311,8 +333,12 @@ export function DashboardClient() {
   };
 
   const handleViewChange = (next: ViewKey) => {
-    if (next === "timings" && !hasCrpTimings) return;
-    if ((next === "timings") !== isTimings) clearSelection(false);
+    if (next === "timings" && !hasCrpTimings) {
+      return;
+    }
+    if ((next === "timings") !== isTimings) {
+      clearSelection(false);
+    }
     setView(next);
   };
 
@@ -354,22 +380,32 @@ export function DashboardClient() {
           onlyQeAgentFixes={onlyQeAgentFixes}
           onOnlyQeAgentFixesChange={setOnlyQeAgentFixes}
           loading={pendingFetch || activeLoading}
-          onRefresh={() => doRun(false)}
-          onForceRefresh={() => doRun(true)}
-          hasAnalysis={!!analysis}
+          onRefresh={() => {
+            void doRun(false);
+          }}
+          onForceRefresh={() => {
+            void doRun(true);
+          }}
+          hasAnalysis={Boolean(analysis)}
           onExportCsv={() => {
-            if (!analysis) return;
+            if (!analysis) {
+              return;
+            }
             const filename = `ci-watcher-${analysis.job.suffix}-${analysis.windowDays}d-${new Date().toISOString().slice(0, 10)}.csv`;
             downloadCsv(generateCsv(analysis), filename);
           }}
-          onBulkPrompt={() => setBulkTriageOpen(true)}
+          onBulkPrompt={() => {
+            setBulkTriageOpen(true);
+          }}
         />
       </PageSection>
 
       {analysis && (
         <BulkTriageModal
           isOpen={bulkTriageOpen}
-          onClose={() => setBulkTriageOpen(false)}
+          onClose={() => {
+            setBulkTriageOpen(false);
+          }}
           analysis={analysis}
           devVersion={devVersion}
           repo={selectedRepo}
@@ -393,7 +429,7 @@ export function DashboardClient() {
         style={{ overflow: "hidden", display: "flex", flexDirection: "column" }}
       >
         <Drawer
-          isExpanded={!!selectedSuite}
+          isExpanded={Boolean(selectedSuite)}
           position="end"
           style={{ flex: 1, overflow: "hidden" }}
         >
@@ -406,7 +442,9 @@ export function DashboardClient() {
                   analysis={analysis}
                   devVersion={devVersion}
                   repo={selectedRepo}
-                  onClose={() => setSelectedSuite(null)}
+                  onClose={() => {
+                    setSelectedSuite(null);
+                  }}
                 />
               )
             }
@@ -432,7 +470,11 @@ export function DashboardClient() {
                   isInline
                   title="Failed to load analysis"
                   actionLinks={
-                    <AlertActionLink onClick={() => doRun(false)}>
+                    <AlertActionLink
+                      onClick={() => {
+                        void doRun(false);
+                      }}
+                    >
                       Retry
                     </AlertActionLink>
                   }

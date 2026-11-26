@@ -5,13 +5,13 @@ import { CRP_TEST_PREFIX, fetchCrpTimings, parseCrpBuild } from "./crp";
 import { parseCrpTimings, summarizeTiming, timingDuration } from "./crpTimings";
 import { gcsGetText, gcsListAll } from "./gcs";
 
-vi.mock("./gcs", () => ({
+vi.mock(import("./gcs"), () => ({
   gcsGetText: vi.fn<typeof gcsGetText>(),
   gcsListAll: vi.fn<typeof gcsListAll>(),
 }));
 
 const fixture = readFileSync(
-  path.join(__dirname, "__fixtures__/crp-blame-timings.json"),
+  path.join(import.meta.dirname, "__fixtures__/crp-blame-timings.json"),
   "utf8",
 );
 const job = "pull-ci-openshift-console-main-e2e-gcp-console";
@@ -23,7 +23,8 @@ const build = {
 const prefix = `${build.objectPrefix}${CRP_TEST_PREFIX}`;
 
 function list(paths: string[]) {
-  vi.mocked(gcsListAll).mockImplementation(async function* () {
+  // oxlint-disable-next-line typescript/require-await -- the mock must be an async generator to match gcsListAll's type
+  vi.mocked(gcsListAll).mockImplementation(async function* listed() {
     yield* paths;
   });
 }
@@ -38,7 +39,7 @@ describe("CRP timing parsing and statistics", () => {
   it("parses all three repeated loads from the supplied live build", () => {
     const loads = parseCrpTimings(fixture);
     expect(loads).toHaveLength(3);
-    expect(loads.map((load) => timingDuration(load, "sum"))).toEqual([
+    expect(loads.map((load) => timingDuration(load, "sum"))).toStrictEqual([
       2196.2999999998137, 2570.099999999162, 2155.9000000003725,
     ]);
     const summary = summarizeTiming(
@@ -69,7 +70,7 @@ describe("CRP timing parsing and statistics", () => {
         },
         "x",
       ),
-    ).toEqual({ mean: 0, min: 0, max: 0, count: 1 });
+    ).toStrictEqual({ mean: 0, min: 0, max: 0, count: 1 });
     expect(
       summarizeTiming({ retry: 0, sourcePath: "fixture", loads: [[]] }, "x"),
     ).toBeNull();
@@ -102,7 +103,9 @@ describe("fixed CRP artifact discovery", () => {
     const result = await fetchCrpTimings(build);
     expect(gcsListAll).toHaveBeenCalledWith(prefix);
     expect(result.status).toBe("analyzed");
-    expect(result.attempts.map((attempt) => attempt.retry)).toEqual([0, 2, 10]);
+    expect(result.attempts.map((attempt) => attempt.retry)).toStrictEqual([
+      0, 2, 10,
+    ]);
     expect(result.attempts.every((attempt) => attempt.loads.length === 3)).toBe(
       true,
     );
@@ -114,16 +117,17 @@ describe("fixed CRP artifact discovery", () => {
       `${prefix}/error-context.md`,
       `${prefix}-retry1/crp-blame-timings.json`,
     ]);
-    expect(
-      (await fetchCrpTimings(build)).attempts.map((attempt) => attempt.retry),
-    ).toEqual([1]);
+    const retried = await fetchCrpTimings(build);
+    expect(retried.attempts.map((attempt) => attempt.retry)).toStrictEqual([1]);
   });
 
   it("reports absent or empty artifacts without manufacturing zero timings", async () => {
-    expect((await fetchCrpTimings(build)).status).toBe("no-artifact");
+    const absent = await fetchCrpTimings(build);
+    expect(absent.status).toBe("no-artifact");
     list([`${prefix}/crp-blame-timings.json`]);
     vi.mocked(gcsGetText).mockResolvedValue("[]");
-    expect((await fetchCrpTimings(build)).status).toBe("no-artifact");
+    const empty = await fetchCrpTimings(build);
+    expect(empty.status).toBe("no-artifact");
   });
 
   it("preserves good attempts while reporting a malformed retry", async () => {
@@ -131,32 +135,34 @@ describe("fixed CRP artifact discovery", () => {
       `${prefix}/crp-blame-timings.json`,
       `${prefix}-retry1/crp-blame-timings.json`,
     ]);
-    vi.mocked(gcsGetText).mockImplementation(async (path) =>
-      path.includes("-retry1/") ? "invalid" : fixture,
+    vi.mocked(gcsGetText).mockImplementation((name) =>
+      Promise.resolve(name.includes("-retry1/") ? "invalid" : fixture),
     );
     const result = await fetchCrpTimings(build);
     expect(result.status).toBe("analyzed");
-    expect(result.attempts.map((attempt) => attempt.retry)).toEqual([0]);
+    expect(result.attempts.map((attempt) => attempt.retry)).toStrictEqual([0]);
     expect(result.error).toContain("-retry1/crp-blame-timings.json");
   });
 
   it("reports listing failures and disappeared artifacts as errors", async () => {
-    vi.mocked(gcsListAll).mockImplementation(async function* () {
+    // oxlint-disable-next-line typescript/require-await -- the mock must be an async generator to match gcsListAll's type
+    vi.mocked(gcsListAll).mockImplementation(async function* failing() {
       yield `${prefix}/crp-blame-timings.json`;
       throw new Error("HTTP 403");
     });
-    expect((await fetchCrpTimings(build)).error).toBe("HTTP 403");
+    const failed = await fetchCrpTimings(build);
+    expect(failed.error).toBe("HTTP 403");
     list([`${prefix}/crp-blame-timings.json`]);
     vi.mocked(gcsGetText).mockResolvedValue(null);
-    expect((await fetchCrpTimings(build)).status).toBe("error");
+    const vanished = await fetchCrpTimings(build);
+    expect(vanished.status).toBe("error");
   });
 
   it.each(["PENDING", "ABORTED", "ERROR"] as const)(
     "excludes %s runs without fetching",
     async (result) => {
-      expect((await fetchCrpTimings({ ...build, result })).status).toBe(
-        "excluded",
-      );
+      const excluded = await fetchCrpTimings({ ...build, result });
+      expect(excluded.status).toBe("excluded");
       expect(gcsListAll).not.toHaveBeenCalled();
     },
   );
@@ -164,7 +170,7 @@ describe("fixed CRP artifact discovery", () => {
 
 describe("CRP build validation", () => {
   it("retains the exact string build ID", () => {
-    expect(parseCrpBuild(build, job)).toEqual(build);
+    expect(parseCrpBuild(build, job)).toStrictEqual(build);
   });
   it.each([
     { ...build, id: Number(build.id) },

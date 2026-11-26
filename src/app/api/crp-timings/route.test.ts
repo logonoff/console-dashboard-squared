@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Cache } from "@/lib/cache";
 import { keys, TTL } from "@/lib/cache/keys";
 import { fetchCrpTimings } from "@/lib/ci/crp";
 import { POST } from "./route";
@@ -11,9 +12,11 @@ const cache = vi.hoisted(() => ({
       (key: unknown, ttl: unknown, load: () => unknown) => Promise<unknown>
     >(),
 }));
-vi.mock("@/lib/cache", () => ({ getCache: () => cache }));
-vi.mock("@/lib/ci/crp", async (original) => ({
-  ...(await original<object>()),
+vi.mock(import("@/lib/cache"), () => ({
+  getCache: () => cache as unknown as Cache,
+}));
+vi.mock(import("@/lib/ci/crp"), async (original) => ({
+  ...(await original()),
   fetchCrpTimings: vi.fn<typeof fetchCrpTimings>(),
 }));
 
@@ -45,7 +48,7 @@ describe("Console CRP timings API", () => {
     null,
     [],
     { ...body, repo: "openshift/console-operator" },
-    { ...body, builds: Array(9).fill(build) },
+    { ...body, builds: Array.from({ length: 9 }, () => build) },
     { ...body, builds: [{ ...build, id: Number(build.id) }] },
     {
       ...body,
@@ -53,21 +56,23 @@ describe("Console CRP timings API", () => {
     },
     { ...body, job: "https://example.com" },
   ])("rejects invalid requests before any upstream fetch: %j", async (data) => {
-    expect((await POST(request(data))).status).toBe(400);
+    const rejected = await POST(request(data));
+    expect(rejected.status).toBe(400);
     expect(cache.getOrLoad).not.toHaveBeenCalled();
     expect(fetchCrpTimings).not.toHaveBeenCalled();
   });
 
   it("requires the job to exist in the Console catalog", async () => {
     cache.getOrLoad.mockResolvedValue([]);
-    expect((await POST(request(body))).status).toBe(400);
+    const unknownJob = await POST(request(body));
+    expect(unknownJob.status).toBe(400);
     expect(fetchCrpTimings).not.toHaveBeenCalled();
   });
 
   it("returns exact string build IDs and caches completed results", async () => {
     const response = await POST(request(body));
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({
+    await expect(response.json()).resolves.toStrictEqual({
       results: [{ buildId: build.id, status: "no-artifact", attempts: [] }],
     });
     expect(cache.set).toHaveBeenCalledWith(
@@ -80,12 +85,13 @@ describe("Console CRP timings API", () => {
   it("uses the timing cache unless force is requested", async () => {
     const cached = { buildId: build.id, status: "analyzed", attempts: [] };
     cache.get.mockResolvedValue(cached);
-    expect(await (await POST(request(body))).json()).toEqual({
+    const cachedResponse = await POST(request(body));
+    await expect(cachedResponse.json()).resolves.toStrictEqual({
       results: [cached],
     });
     expect(fetchCrpTimings).not.toHaveBeenCalled();
     await POST(request({ ...body, force: true }));
-    expect(fetchCrpTimings).toHaveBeenCalledOnce();
+    expect(fetchCrpTimings).toHaveBeenCalledTimes(1);
   });
 
   it.each(["error", "analyzed"] as const)(
@@ -97,7 +103,8 @@ describe("Console CRP timings API", () => {
         attempts: [],
         error: "HTTP 403",
       });
-      expect((await POST(request(body))).status).toBe(200);
+      const errored = await POST(request(body));
+      expect(errored.status).toBe(200);
       expect(cache.set).not.toHaveBeenCalled();
     },
   );
@@ -117,6 +124,8 @@ describe("Console CRP timings API", () => {
     cache.getOrLoad.mockRejectedValue(new Error("GCS unavailable"));
     const response = await POST(request(body));
     expect(response.status).toBe(502);
-    expect(await response.json()).toEqual({ error: "GCS unavailable" });
+    await expect(response.json()).resolves.toStrictEqual({
+      error: "GCS unavailable",
+    });
   });
 });

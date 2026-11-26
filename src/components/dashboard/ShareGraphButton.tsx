@@ -20,7 +20,9 @@ export function ShareGraphButton({
   const current = feedback?.path === path ? feedback : null;
 
   async function copyUrl() {
-    if (!path) return;
+    if (!path) {
+      return;
+    }
     const url = new URL(path, window.location.origin).href;
     try {
       await navigator.clipboard.writeText(url);
@@ -39,7 +41,9 @@ export function ShareGraphButton({
         aria-label={label}
         title="Copy the SVG API URL"
         isDisabled={!path}
-        onClick={copyUrl}
+        onClick={() => {
+          void copyUrl();
+        }}
       >
         Share
       </Button>

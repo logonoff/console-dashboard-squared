@@ -50,10 +50,18 @@ export function actionableSuites(
   options: BulkPromptOptions = {},
 ): SuiteStat[] {
   return analysis.suites.filter((s) => {
-    if (s.unhealthyRate < UNHEALTHY_THRESHOLD) return false;
-    if (!options.showLowSample && isLowSampleSuite(s)) return false;
-    if (!options.showCiSteps && isCiStepSuite(s)) return false;
-    if (options.qeFixesOnly && !hasQeAgentFix(s)) return false;
+    if (s.unhealthyRate < UNHEALTHY_THRESHOLD) {
+      return false;
+    }
+    if (!options.showLowSample && isLowSampleSuite(s)) {
+      return false;
+    }
+    if (!options.showCiSteps && isCiStepSuite(s)) {
+      return false;
+    }
+    if (options.qeFixesOnly && !hasQeAgentFix(s)) {
+      return false;
+    }
     return true;
   });
 }
@@ -67,7 +75,7 @@ function abbrev(branch: string): string {
 }
 
 function escMd(s: string): string {
-  return s.replace(/\|/g, "\\|").replace(/`/g, "'");
+  return s.replaceAll("|", String.raw`\|`).replaceAll("`", "'");
 }
 
 export function generateBulkTriagePrompt(
@@ -76,9 +84,14 @@ export function generateBulkTriagePrompt(
   repo: Repository,
   options: BulkPromptOptions = {},
 ): string {
-  const component =
-    JIRA.components[repo.component as keyof typeof JIRA.components] ??
-    ({ id: "0", name: repo.component } as const);
+  const components = JIRA.components as Record<
+    string,
+    { id: string; name: string }
+  >;
+  const component = components[repo.component] ?? {
+    id: "0",
+    name: repo.component,
+  };
   const { job, counts, windowDays, windowStartIso, windowEndIso } = analysis;
   const nowIso = new Date().toISOString();
 
@@ -96,9 +109,7 @@ export function generateBulkTriagePrompt(
   const actionable = actionableSuites(analysis, options);
 
   /** Actionable suites that have QE-agent patches (even unverified). */
-  const qeSuites = actionable.filter(
-    (s) => (s.qeAgent?.patchRuns ?? 0) > 0 && s.qeAgent != null,
-  );
+  const qeSuites = actionable.filter((s) => (s.qeAgent?.patchRuns ?? 0) > 0);
 
   const tableRows = actionable
     .map((s, i) => {
@@ -112,7 +123,7 @@ export function generateBulkTriagePrompt(
       const qeCell =
         qePatchRuns.length > 0
           ? `${qePatchRuns.length} patch run(s) (${[
-              ...new Set(qePatchRuns.map(qeVerificationText)),
+              ...new Set(qePatchRuns.map((run) => qeVerificationText(run))),
             ].join("; ")})`
           : "—";
       return (
@@ -166,8 +177,12 @@ export function generateBulkTriagePrompt(
       }
     }
     branchVersionRows.sort((a, b) => {
-      if (a.branch === "main") return -1;
-      if (b.branch === "main") return 1;
+      if (a.branch === "main") {
+        return -1;
+      }
+      if (b.branch === "main") {
+        return 1;
+      }
       return b.branch.localeCompare(a.branch);
     });
   }
@@ -177,14 +192,12 @@ export function generateBulkTriagePrompt(
       ? `\n### Branch → JIRA version mapping\n\n` +
         `Current in-development version: \`${mainJiraVer ?? "⚠️ unknown"}\`\n\n` +
         `| Branch | Abbr | \`versions\` / \`${JIRA.fields.targetVersion}\` | Short | z-stream |\n` +
-        `| -- | -- | -- | -- | -- |\n` +
-        branchVersionRows
+        `| -- | -- | -- | -- | -- |\n${branchVersionRows
           .map(
             (r) =>
               `| \`${r.branch}\` | ${r.abbr} | \`${r.jiraVer}\` | \`${r.jiraVerShort}\` | \`${r.jiraVerZ}\` |`,
           )
-          .join("\n") +
-        "\n"
+          .join("\n")}\n`
       : "";
 
   const broadJql =
@@ -231,21 +244,16 @@ export function generateBulkTriagePrompt(
     qeSuites.length > 0
       ? `\n## QE-agent fix artifacts\n\n` +
         `The Console QE agent produced fix patches for **${qeSuites.length}** of the suites above (row numbers refer to the suite table). ` +
-        `Per suite, the first ${QE_PATCH_INLINE_LIMIT} distinct patches are inlined as diffs; further distinct patches are linked only.\n\n` +
-        qeSuites
+        `Per suite, the first ${QE_PATCH_INLINE_LIMIT} distinct patches are inlined as diffs; further distinct patches are linked only.\n\n${qeSuites
           .map((s) => {
             const row = actionable.indexOf(s) + 1;
             const patchRuns = (s.qeAgent?.runs ?? []).filter((r) => r.hasPatch);
-            return (
-              `### Row ${row} — \`${escMd(s.name)}\`\n\n` +
-              renderQePatchFacts(
-                patchRuns,
-                `Fix patches were proposed for this suite in **${patchRuns.length}** run(s) of this window.`,
-              )
-            );
+            return `### Row ${row} — \`${escMd(s.name)}\`\n\n${renderQePatchFacts(
+              patchRuns,
+              `Fix patches were proposed for this suite in **${patchRuns.length}** run(s) of this window.`,
+            )}`;
           })
-          .join("\n") +
-        "\n"
+          .join("\n")}\n`
       : "";
   const hasQe = qeSuites.length > 0;
 
@@ -259,8 +267,9 @@ export function generateBulkTriagePrompt(
       ? "ci-operator step results included"
       : "ci-operator step results hidden",
   ];
-  if (options.qeFixesOnly)
+  if (options.qeFixesOnly) {
     filterDescriptions.push("restricted to suites with a QE-agent fix patch");
+  }
 
   return `# OCPBUGS bulk triage — ${repo.name} CI watcher
 

@@ -50,10 +50,12 @@ const parser = new XMLParser({
 // Raw XML shape helpers
 // ---------------------------------------------------------------------------
 
-type Cdata = string | { "#cdata": string };
+type Cdata = string | { "#cdata"?: string };
 
-function cdataText(v: Cdata | Cdata[] | undefined): string | null {
-  if (v === undefined || v === null) return null;
+function cdataText(v: Cdata | Cdata[] | null | undefined): string | null {
+  if (v === undefined || v === null) {
+    return null;
+  }
   const arr = Array.isArray(v) ? v : [v];
   const parts = arr.map((item) =>
     typeof item === "string" ? item : (item["#cdata"] ?? ""),
@@ -62,7 +64,8 @@ function cdataText(v: Cdata | Cdata[] | undefined): string | null {
 }
 
 function attr(obj: Record<string, unknown>, name: string): string {
-  return String(obj[`@_${name}`] ?? "");
+  const v = obj[`@_${name}`];
+  return typeof v === "string" ? v : "";
 }
 
 // ---------------------------------------------------------------------------
@@ -70,15 +73,17 @@ function attr(obj: Record<string, unknown>, name: string): string {
 // ---------------------------------------------------------------------------
 
 // oxlint-disable-next-line eslint/no-control-regex -- stripping ANSI control codes
-const ANSI_RE = /\x1b\[[0-9;]*m/g;
+const ANSI_RE = /\u001B\[[0-9;]*m/g;
 
 function normaliseMessage(raw: string | null): string | null {
-  if (!raw) return null;
+  if (!raw) {
+    return null;
+  }
   return (
     raw
-      .replace(ANSI_RE, "")
-      .replace(/\r\n/g, "\n")
-      .replace(/\n{3,}/g, "\n\n")
+      .replaceAll(ANSI_RE, "")
+      .replaceAll("\r\n", "\n")
+      .replaceAll(/\n{3,}/g, "\n\n")
       .trim()
       .slice(0, 300) || null
   );
@@ -114,8 +119,13 @@ function dedup(raw: RawCase[], suiteName: string): CaseResult[] {
 
   return order.flatMap((key): CaseResult[] => {
     const group = groups.get(key);
-    if (!group || group.length === 0) return [];
-    const last = group[group.length - 1];
+    if (!group || group.length === 0) {
+      return [];
+    }
+    const last = group.at(-1);
+    if (!last) {
+      return [];
+    }
     const attempts = group.length;
     const flaked =
       attempts > 1 &&
@@ -148,16 +158,18 @@ function parseSuite(
   const file = attr(suiteObj, "file") || null;
 
   const rawCases: RawCase[] = [];
-  const testcases = (suiteObj.testcase as Array<Record<string, unknown>>) ?? [];
+  const testcases =
+    (suiteObj.testcase as Record<string, unknown>[] | undefined) ?? [];
 
   for (const tc of testcases) {
     const caseName = attr(tc, "name");
     const classname = attr(tc, "classname") || null;
-    const timeSec = parseFloat(attr(tc, "time")) || 0;
+    const timeSec = Number(attr(tc, "time")) || 0;
 
-    const failures = (tc["failure"] as Array<Record<string, unknown>>) ?? [];
-    const errors = (tc["error"] as Array<Record<string, unknown>>) ?? [];
-    const skipped = tc["skipped"] !== undefined && tc["skipped"] !== null;
+    const failures =
+      (tc.failure as Record<string, unknown>[] | undefined) ?? [];
+    const errors = (tc.error as Record<string, unknown>[] | undefined) ?? [];
+    const skipped = tc.skipped !== undefined && tc.skipped !== null;
 
     let outcome: CaseOutcome = "pass";
     let failureType: string | null = null;
@@ -165,22 +177,18 @@ function parseSuite(
 
     if (failures.length > 0) {
       outcome = "fail";
-      const f = failures[0] as Record<string, unknown>;
+      const [f] = failures;
       failureType = attr(f, "type") || null;
       failureMessage = normaliseMessage(
-        cdataText(f["#cdata"] as Cdata | undefined) ??
-          attr(f, "message") ??
-          null,
+        cdataText(f["#cdata"] as Cdata | undefined) ?? attr(f, "message"),
       );
     } else if (errors.length > 0) {
       // <error> counts as a failure — deliberate divergence from ci-search
       outcome = "fail";
-      const e = errors[0] as Record<string, unknown>;
+      const [e] = errors;
       failureType = attr(e, "type") || "error";
       failureMessage = normaliseMessage(
-        cdataText(e["#cdata"] as Cdata | undefined) ??
-          attr(e, "message") ??
-          null,
+        cdataText(e["#cdata"] as Cdata | undefined) ?? attr(e, "message"),
       );
     } else if (skipped) {
       outcome = "skip";
@@ -203,12 +211,16 @@ function parseSuite(
   let skipped = 0;
   let flaked = 0;
   for (const c of cases) {
-    if (c.outcome === "pass" && !c.flaked) passed++;
-    else if (c.outcome === "pass" && c.flaked) {
-      passed++;
-      flaked++;
-    } else if (c.outcome === "fail") failed++;
-    else if (c.outcome === "skip") skipped++;
+    if (c.outcome === "pass" && !c.flaked) {
+      passed += 1;
+    } else if (c.outcome === "pass" && c.flaked) {
+      passed += 1;
+      flaked += 1;
+    } else if (c.outcome === "fail") {
+      failed += 1;
+    } else if (c.outcome === "skip") {
+      skipped += 1;
+    }
   }
 
   return {
@@ -238,17 +250,18 @@ export function parseJunit(xml: string): ParseResult {
     return { suites: [], unwrapped: false };
   }
 
-  let suiteArray: Array<Record<string, unknown>>;
+  let suiteArray: Record<string, unknown>[];
   let unwrapped = false;
 
   if (doc.testsuites) {
     // Root <testsuites>
-    const ts = doc.testsuites as Array<Record<string, unknown>>;
+    const ts = doc.testsuites as Record<string, unknown>[];
     const root = ts[0] ?? {};
-    suiteArray = (root.testsuite as Array<Record<string, unknown>>) ?? [];
+    suiteArray =
+      (root.testsuite as Record<string, unknown>[] | undefined) ?? [];
   } else if (doc.testsuite) {
     // Bare <testsuite>
-    const ts = doc.testsuite as Array<Record<string, unknown>>;
+    const ts = doc.testsuite as Record<string, unknown>[];
     suiteArray = ts;
     unwrapped = true;
   } else {
@@ -260,7 +273,7 @@ export function parseJunit(xml: string): ParseResult {
   for (const s of suiteArray) {
     const suiteName = attr(s, "name");
     // Drop Root Suite placeholders (Cypress emits one per spec with tests="0")
-    const testCount = parseInt(attr(s, "tests"), 10);
+    const testCount = Number(attr(s, "tests"));
     if (
       suiteName === "Root Suite" &&
       (Number.isNaN(testCount) || testCount === 0)

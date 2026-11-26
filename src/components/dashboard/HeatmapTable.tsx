@@ -41,19 +41,35 @@ function abbreviateBranch(branch: string): string {
 }
 
 function rateToSeverity(rate: number): SeverityType {
-  if (rate === 0) return SeverityType.none;
-  if (rate <= 0.1) return SeverityType.minor;
-  if (rate <= 0.25) return SeverityType.moderate;
-  if (rate <= 0.5) return SeverityType.important;
+  if (rate === 0) {
+    return SeverityType.none;
+  }
+  if (rate <= 0.1) {
+    return SeverityType.minor;
+  }
+  if (rate <= 0.25) {
+    return SeverityType.moderate;
+  }
+  if (rate <= 0.5) {
+    return SeverityType.important;
+  }
   return SeverityType.critical;
 }
 
 function rateToLabel(rate: number): string {
   const pct = Math.round(rate * 100);
-  if (pct === 0) return "Healthy";
-  if (pct <= 10) return "Low flakiness";
-  if (pct <= 25) return "Moderate";
-  if (pct <= 50) return "High";
+  if (pct === 0) {
+    return "Healthy";
+  }
+  if (pct <= 10) {
+    return "Low flakiness";
+  }
+  if (pct <= 25) {
+    return "Moderate";
+  }
+  if (pct <= 50) {
+    return "High";
+  }
   return "Critical";
 }
 
@@ -64,7 +80,9 @@ function rateToLabel(rate: number): string {
  */
 function QeAgentBadge({ suite }: { suite: SuiteStat }) {
   const qe = suite.qeAgent;
-  if (!qe) return null;
+  if (!qe) {
+    return null;
+  }
   if (qe.patchRuns > 0) {
     const statuses = [
       ...new Set(
@@ -97,6 +115,18 @@ function QeAgentBadge({ suite }: { suite: SuiteStat }) {
   );
 }
 
+function indexToCol(i: number): SortCol {
+  const map: Record<number, SortCol> = {
+    0: "name",
+    2: "rate",
+    4: "runs",
+    5: "failed",
+    6: "flaked",
+    7: "prs",
+  };
+  return map[i] ?? "rate";
+}
+
 export function HeatmapTable({
   analysis,
   metric,
@@ -118,24 +148,38 @@ export function HeatmapTable({
 
   const rows = analysis.suites
     .filter((s) => {
-      if (!showLowSample && isLowSampleSuite(s)) return false;
-      if (!showCiOperator && isCiStepSuite(s)) return false;
-      if (onlyQeAgentFixes && !hasQeAgentFix(s)) return false;
+      if (!showLowSample && isLowSampleSuite(s)) {
+        return false;
+      }
+      if (!showCiOperator && isCiStepSuite(s)) {
+        return false;
+      }
+      if (onlyQeAgentFixes && !hasQeAgentFix(s)) {
+        return false;
+      }
       if (
         suiteFilter &&
         !s.name.toLowerCase().includes(suiteFilter.toLowerCase())
-      )
+      ) {
         return false;
+      }
       return true;
     })
-    .sort((a, b) => {
+    .toSorted((a, b) => {
       let diff = 0;
-      if (sortCol === "name") diff = a.name.localeCompare(b.name);
-      else if (sortCol === "rate") diff = getRate(a) - getRate(b);
-      else if (sortCol === "runs") diff = a.appearedIn - b.appearedIn;
-      else if (sortCol === "failed") diff = a.failedIn - b.failedIn;
-      else if (sortCol === "flaked") diff = a.flakedIn - b.flakedIn;
-      else if (sortCol === "prs") diff = a.distinctPRs - b.distinctPRs;
+      if (sortCol === "name") {
+        diff = a.name.localeCompare(b.name);
+      } else if (sortCol === "rate") {
+        diff = getRate(a) - getRate(b);
+      } else if (sortCol === "runs") {
+        diff = a.appearedIn - b.appearedIn;
+      } else if (sortCol === "failed") {
+        diff = a.failedIn - b.failedIn;
+      } else if (sortCol === "flaked") {
+        diff = a.flakedIn - b.flakedIn;
+      } else {
+        diff = a.distinctPRs - b.distinctPRs;
+      }
       return sortDir === "asc" ? diff : -diff;
     });
 
@@ -267,7 +311,9 @@ export function HeatmapTable({
                 <Tr
                   key={suite.name}
                   isClickable
-                  onRowClick={() => onSelectSuite(suite)}
+                  onRowClick={() => {
+                    onSelectSuite(suite);
+                  }}
                 >
                   <Td dataLabel="Suite / spec" modifier="truncate" width={35}>
                     <Button
@@ -364,7 +410,9 @@ export function HeatmapTable({
                       isInline
                       icon={<RhUiExternalLinkIcon />}
                       iconPosition="end"
-                      onClick={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                      }}
                     >
                       dptools
                     </Button>
@@ -377,16 +425,4 @@ export function HeatmapTable({
       </InnerScrollContainer>
     </OuterScrollContainer>
   );
-}
-
-function indexToCol(i: number): SortCol {
-  const map: Record<number, SortCol> = {
-    0: "name",
-    2: "rate",
-    4: "runs",
-    5: "failed",
-    6: "flaked",
-    7: "prs",
-  };
-  return map[i] ?? "rate";
 }

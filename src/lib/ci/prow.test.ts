@@ -74,35 +74,43 @@ describe("prowToBuild — bucket rename edge case", () => {
   });
 });
 
+function history() {
+  const pages = Array.from({ length: 13 }, (_, index) => {
+    const id = (BigInt(BUILD_ID) - BigInt(index)).toString();
+    const next = (BigInt(BUILD_ID) - BigInt(index + 1)).toString();
+    const raw = makeRaw(
+      `/view/gs/test-platform-results-public/${RELATIVE_PATH}`,
+      {
+        ID: id,
+        Started: new Date(Date.UTC(2026, 9, 13 - index)).toISOString(),
+      },
+    );
+    return {
+      id,
+      html: `var allBuilds = ${JSON.stringify([raw])};\n<a href="?buildId=${next}">Older</a>`,
+    };
+  });
+  const fetchMock = vi.fn<typeof fetch>().mockImplementation((input) => {
+    const url =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+    const id = new URL(url).searchParams.get("buildId");
+    const page =
+      id === null ? pages[0] : pages.find((entry) => entry.id === id);
+    if (!page) {
+      throw new Error("Unexpected pagination cursor");
+    }
+    return Promise.resolve(new Response(page.html));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
 describe("job-history pagination limits", () => {
   afterEach(() => vi.unstubAllGlobals());
-
-  function history() {
-    const pages = Array.from({ length: 13 }, (_, index) => {
-      const id = (BigInt(BUILD_ID) - BigInt(index)).toString();
-      const next = (BigInt(BUILD_ID) - BigInt(index + 1)).toString();
-      const raw = makeRaw(
-        `/view/gs/test-platform-results-public/${RELATIVE_PATH}`,
-        {
-          ID: id,
-          Started: new Date(Date.UTC(2026, 9, 13 - index)).toISOString(),
-        },
-      );
-      return {
-        id,
-        html: `var allBuilds = ${JSON.stringify([raw])};\n<a href="?buildId=${next}">Older</a>`,
-      };
-    });
-    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (url) => {
-      const id = new URL(String(url)).searchParams.get("buildId");
-      const page =
-        id === null ? pages[0] : pages.find((entry) => entry.id === id);
-      if (!page) throw new Error("Unexpected pagination cursor");
-      return new Response(page.html);
-    });
-    vi.stubGlobal("fetch", fetchMock);
-    return fetchMock;
-  }
 
   it("keeps the default eight-page cap for dashboard calls", async () => {
     const fetchMock = history();
@@ -125,9 +133,7 @@ describe("job-history pagination limits", () => {
     expect(result.truncated).toBe(false);
     expect(result.pagesFetched).toBe(12);
     expect(result.builds).toHaveLength(11);
-    expect(result.builds.at(-1)?.id).toBe(
-      (BigInt(BUILD_ID) - BigInt(10)).toString(),
-    );
+    expect(result.builds.at(-1)?.id).toBe((BigInt(BUILD_ID) - 10n).toString());
     expect(fetchMock).toHaveBeenCalledTimes(12);
   });
 });

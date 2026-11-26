@@ -2,6 +2,7 @@
 
 import { useCallback, useRef, useState } from "react";
 import { aggregate } from "@/lib/ci/aggregate";
+import { flagSet } from "@/lib/abort";
 import type { Repository } from "@/lib/ci/repository";
 import type { Analysis, Build, JobRef, RunResult } from "@/lib/ci/types";
 
@@ -89,11 +90,13 @@ export function useRunAnalysis(): UseRunAnalysisResult {
       try {
         // Fan out batches with bounded concurrency
         let batchIdx = 0;
-        async function worker(): Promise<void> {
+        const worker = async (): Promise<void> => {
           while (batchIdx < batches.length) {
-            if (cancelRef.current) return;
+            if (cancelRef.current) {
+              return;
+            }
             const { jobName: batchJobName, builds: batch } =
-              batches[batchIdx++];
+              batches[(batchIdx += 1)];
             const res = await fetch("/api/analyze", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -123,14 +126,14 @@ export function useRunAnalysis(): UseRunAnalysisResult {
             if (!res.ok) {
               throw new Error(`analyze: HTTP ${res.status}`);
             }
-            const data: { results: RunResult[] } = await res.json();
+            const data = (await res.json()) as { results: RunResult[] };
             for (const r of data.results) {
               allRuns.push(r);
             }
             done += batch.length;
             setProgress({ done, total: builds.length });
           }
-        }
+        };
 
         const workers = Array.from(
           { length: Math.min(CLIENT_CONCURRENCY, batches.length) },
@@ -138,11 +141,11 @@ export function useRunAnalysis(): UseRunAnalysisResult {
         );
         await Promise.all(workers);
 
-        if (!cancelRef.current) {
+        if (!flagSet(cancelRef)) {
           setAnalysis(aggregate(job, builds, allRuns, windowDays, repo));
         }
       } catch (err) {
-        if (!cancelRef.current) {
+        if (!flagSet(cancelRef)) {
           setError(err instanceof Error ? err.message : String(err));
         }
       } finally {
@@ -152,5 +155,6 @@ export function useRunAnalysis(): UseRunAnalysisResult {
     [],
   );
 
+  // oxlint-disable-next-line typescript/no-misused-promises, typescript/strict-void-return -- tsrs misattributes the useCallback-wrapped async run here; it is awaited or voided at every call site
   return { analysis, loading, error, progress, run, cancel };
 }

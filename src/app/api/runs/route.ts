@@ -24,10 +24,8 @@ async function isKnownJob(
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const jobName = url.searchParams.get("job") ?? "";
-  const days = Math.max(
-    1,
-    Math.min(90, Number(url.searchParams.get("days") ?? "14")),
-  );
+  const daysRaw = Number(url.searchParams.get("days") ?? "14");
+  const days = Math.max(1, Math.min(90, daysRaw));
   const force = url.searchParams.get("force") === "1";
 
   const repoSlug = url.searchParams.get("repo") ?? "";

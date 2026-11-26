@@ -33,6 +33,7 @@ class GraphError extends Error {
     readonly status: number,
   ) {
     super(message);
+    this.name = "GraphError";
   }
 }
 
@@ -44,7 +45,9 @@ function integer(
   max: number,
 ): number {
   const raw = params.get(name);
-  if (raw === null) return fallback;
+  if (raw === null) {
+    return fallback;
+  }
   if (!/^\d+$/.test(raw) || Number(raw) < min || Number(raw) > max) {
     throw new GraphError(
       `${name} must be an integer between ${min} and ${max}`,
@@ -56,8 +59,12 @@ function integer(
 
 function boolean(params: URLSearchParams, name: string): boolean {
   const value = params.get(name);
-  if (value === null || value === "0" || value === "false") return false;
-  if (value === "1" || value === "true") return true;
+  if (value === null || value === "0" || value === "false") {
+    return false;
+  }
+  if (value === "1" || value === "true") {
+    return true;
+  }
   throw new GraphError(`${name} must be 0, 1, false, or true`, 400);
 }
 
@@ -75,15 +82,19 @@ async function explicitBuild(
     gcsGetText(`${prefix}started.json`),
     gcsGetText(`${prefix}finished.json`),
   ]);
-  if (!startedText) throw new GraphError("Build not found", 404);
-  if (!finishedText) throw new GraphError("Build has not finished", 409);
+  if (!startedText) {
+    throw new GraphError("Build not found", 404);
+  }
+  if (!finishedText) {
+    throw new GraphError("Build has not finished", 409);
+  }
   const started = JSON.parse(startedText) as { timestamp?: unknown };
   const finished = JSON.parse(finishedText) as { result?: unknown };
   if (
     typeof started.timestamp !== "number" ||
     !Number.isFinite(started.timestamp) ||
     started.timestamp < 0 ||
-    started.timestamp > 8640000000000
+    started.timestamp > 8_640_000_000_000
   ) {
     throw new GraphError("Invalid build start timestamp", 502);
   }
@@ -106,27 +117,32 @@ export async function GET(req: Request) {
   const params = new URL(req.url).searchParams;
   try {
     const repo = REPOSITORIES["openshift/console"];
-    if (params.has("repo") && params.get("repo") !== repo.repo)
+    if (params.has("repo") && params.get("repo") !== repo.repo) {
       throw new GraphError(
         "CRP graphs are only available for openshift/console",
         400,
       );
+    }
     const jobs = [...new Set(params.getAll("job"))];
     if (
-      !jobs.length ||
+      jobs.length === 0 ||
       jobs.length > 64 ||
       jobs.some((job) => !jobNameRE(repo).test(job))
-    )
+    ) {
       throw new GraphError("Invalid Console job", 400);
-    const job = jobs[0];
+    }
+    const [job] = jobs;
     const view = params.get("view") ?? "trend";
-    if (view !== "trend" && view !== "loads")
+    if (view !== "trend" && view !== "loads") {
       throw new GraphError("view must be trend or loads", 400);
-    if (view === "loads" && jobs.length !== 1)
+    }
+    if (view === "loads" && jobs.length !== 1) {
       throw new GraphError("Repeated-load graphs require exactly one job", 400);
+    }
     const metric = params.get("metric") ?? "sum";
-    if (!metric.trim() || metric.length > 500)
+    if (!metric.trim() || metric.length > 500) {
       throw new GraphError("Invalid timing metric", 400);
+    }
     const days = integer(params, "days", 14, 1, 90);
     const width = integer(params, "width", 1200, 640, 2400);
     const height = integer(params, "height", 600, 320, 1400);
@@ -147,8 +163,9 @@ export async function GET(req: Request) {
         400,
       );
     }
-    if (view === "trend" && (id !== null || retry !== null))
+    if (view === "trend" && (id !== null || retry !== null)) {
       throw new GraphError("buildId, pr, and retry require view=loads", 400);
+    }
 
     const cache = getCache();
     const catalog = await cache.getOrLoad(
@@ -160,15 +177,16 @@ export async function GET(req: Request) {
       catalog.flatMap((branch) => branch.jobs.map((entry) => entry.name)),
     );
     for (const name of jobs) {
-      if (!knownJobs.has(name))
+      if (!knownJobs.has(name)) {
         throw new GraphError(`Unknown job: ${name}`, 400);
+      }
     }
     let builds: Build[];
     let historyTruncated = false;
     if (id !== null && pr !== null) {
       builds = [await explicitBuild(job, pr, id)];
     } else {
-      const cutoffMs = Date.now() - days * 86400000;
+      const cutoffMs = Date.now() - days * 86_400_000;
       const bucket = hourBucket(cutoffMs);
       const histories = await pool(
         jobs.map((name) => async () => {
@@ -216,14 +234,15 @@ export async function GET(req: Request) {
     );
     // An exported image has no error drawer; report incomplete data explicitly.
     const errors = results.filter((result) => result.error);
-    if (errors.length)
+    if (errors.length > 0) {
       throw new GraphError(
         `Could not read timing data for ${errors.length} runs: ${errors[0].error}`,
         502,
       );
+    }
     const rows = crpChartRows({ builds, results });
     const trendRows = crpTrendRows(rows, metric, hideWithoutTimings);
-    const selected = rows.filter((row) => row.latest).at(-1);
+    const selected = rows.findLast((row) => row.latest);
     const attempt =
       retry === null
         ? selected?.latest
@@ -232,11 +251,12 @@ export async function GET(req: Request) {
       view === "trend"
         ? trendRows.some((row) => row.stats !== null)
         : attempt && summarizeTiming(attempt, metric);
-    if (!hasData)
+    if (!hasData) {
       throw new GraphError(
         "No timings found for the requested graph, metric, or retry",
         404,
       );
+    }
     const option =
       view === "trend"
         ? crpTrendOption(trendRows, metric, {

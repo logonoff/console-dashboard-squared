@@ -3,9 +3,16 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { aggregate } from "./aggregate";
 import { JUNIT_RE } from "./artifacts";
+import { branchToJiraVersion } from "./devVersion";
 import { parseJunit } from "./junit";
 import { REPOSITORIES } from "./repository";
-import type { Build, JobRef, RunResult, SuiteResult } from "./types";
+import type {
+  Build,
+  JobRef,
+  RunResult,
+  SuiteResult,
+  DevVersionResult,
+} from "./types";
 
 const TEST_REPO = REPOSITORIES["openshift/console"];
 
@@ -39,26 +46,28 @@ describe("OBJECT_PREFIX_RE", () => {
     "",
   ];
 
-  for (const p of pass) {
-    it(`accepts valid prefix: …${p.slice(p.indexOf("/pull-ci"))}`, () => {
+  it.each(pass.map((p) => ({ label: p.slice(p.indexOf("/pull-ci")), p })))(
+    "accepts valid prefix: …$label",
+    ({ p }) => {
       expect(OBJECT_PREFIX_RE.test(p)).toBe(true);
-    });
-  }
-  for (const p of fail) {
-    it(`rejects: ${JSON.stringify(p).slice(0, 60)}`, () => {
+    },
+  );
+  it.each(fail.map((p) => ({ label: JSON.stringify(p).slice(0, 60), p })))(
+    "rejects: $label",
+    ({ p }) => {
       expect(OBJECT_PREFIX_RE.test(p)).toBe(false);
-    });
-  }
+    },
+  );
 });
 
-const FIX = path.join(__dirname, "__fixtures__");
+const FIX = path.join(import.meta.dirname, "__fixtures__");
 const load = (name: string) => readFileSync(path.join(FIX, name), "utf8");
 
 // ---------------------------------------------------------------------------
 // JUNIT_RE — the ci-search filename filter
 // ---------------------------------------------------------------------------
 
-describe("JUNIT_RE", () => {
+describe("junit filename filter (JUNIT_RE)", () => {
   it("matches junit-playwright.xml", () => {
     expect(
       JUNIT_RE.test(
@@ -134,7 +143,7 @@ describe("parseJunit — playwright (golden)", () => {
     expect(unwrapped).toBe(false);
   });
   it("yields exactly 104 suites", () => {
-    expect(suites.length).toBe(104);
+    expect(suites).toHaveLength(104);
   });
   it("yields 414 cases after retry dedup", () => {
     const total = suites.reduce((acc, s) => acc + s.cases.length, 0);
@@ -156,12 +165,12 @@ describe("parseJunit — playwright (golden)", () => {
     const suite = suites.find((s) => s.name.includes("key-value.spec.ts"));
     expect(suite).toBeDefined();
     // The case with <error> had a retry that passed — it shows up as flaked, not failed
-    const c = suite!.cases.find((c) =>
-      c.name.includes("creates a key/value secret w"),
+    const matched = suite!.cases.find((tc) =>
+      tc.name.includes("creates a key/value secret w"),
     );
-    expect(c).toBeDefined();
-    expect(c!.flaked).toBe(true);
-    expect(c!.attempts).toBe(2);
+    expect(matched).toBeDefined();
+    expect(matched!.flaked).toBe(true);
+    expect(matched!.attempts).toBe(2);
   });
   it("the 8 flake groups are all FAIL→PASS in document order", () => {
     const flakedSuites = [
@@ -239,10 +248,7 @@ describe("parseJunit — junit_operator (ci-operator step graph)", () => {
 // devVersion — branch-to-Jira-version mapping
 // ---------------------------------------------------------------------------
 
-import { branchToJiraVersion } from "./devVersion";
-import type { DevVersionResult } from "./types";
-
-describe("branchToJiraVersion", () => {
+describe("branchToJiraVersion mapping", () => {
   const devVersion: DevVersionResult = {
     version: "5.1",
     jiraVersion: "5.1.0",
@@ -301,8 +307,8 @@ function makeBuild(
     jobName,
     result,
     startedIso: "2026-09-01T00:00:00Z",
-    startedMs: 1756684800000,
-    durationMs: 60000,
+    startedMs: 1_756_684_800_000,
+    durationMs: 60_000,
     prNumber: 1,
     prTitle: null,
     prAuthor: null,
@@ -364,7 +370,7 @@ describe("aggregate — SuiteStat.branches", () => {
     const runs = [makeRun("1", [makeSuite("suite-a")])];
     const analysis = aggregate(job, builds, runs, 14, TEST_REPO);
     const suite = analysis.suites.find((s) => s.name === "suite-a");
-    expect(suite?.branches).toEqual(["release-5.0"]);
+    expect(suite?.branches).toStrictEqual(["release-5.0"]);
   });
 
   it("multi-branch: branches contains all branches where the suite ran", () => {
@@ -377,7 +383,11 @@ describe("aggregate — SuiteStat.branches", () => {
     const runs = builds.map((b) => makeRun(b.id, [makeSuite("suite-a")]));
     const analysis = aggregate(job, builds, runs, 14, TEST_REPO);
     const suite = analysis.suites.find((s) => s.name === "suite-a");
-    expect(suite?.branches).toEqual(["main", "release-5.0", "release-5.1"]);
+    expect(suite?.branches).toStrictEqual([
+      "main",
+      "release-5.0",
+      "release-5.1",
+    ]);
   });
 
   it("suite absent from one branch: branches only lists branches where it ran", () => {
@@ -389,7 +399,7 @@ describe("aggregate — SuiteStat.branches", () => {
     ];
     const analysis = aggregate(job, builds, runs, 14, TEST_REPO);
     const suite = analysis.suites.find((s) => s.name === "suite-a");
-    expect(suite?.branches).toEqual(["release-5.0"]);
+    expect(suite?.branches).toStrictEqual(["release-5.0"]);
   });
 
   it("suite skipped in one branch: skipped run excluded from branches", () => {
@@ -401,7 +411,7 @@ describe("aggregate — SuiteStat.branches", () => {
     ];
     const analysis = aggregate(job, builds, runs, 14, TEST_REPO);
     const suite = analysis.suites.find((s) => s.name === "suite-a");
-    expect(suite?.branches).toEqual(["release-5.0"]);
+    expect(suite?.branches).toStrictEqual(["release-5.0"]);
   });
 
   it("unrecognised jobName format: branches is empty", () => {
@@ -410,7 +420,7 @@ describe("aggregate — SuiteStat.branches", () => {
     const runs = [makeRun("1", [makeSuite("suite-a")])];
     const analysis = aggregate(job, builds, runs, 14, TEST_REPO);
     const suite = analysis.suites.find((s) => s.name === "suite-a");
-    expect(suite?.branches).toEqual([]);
+    expect(suite?.branches).toStrictEqual([]);
   });
 
   it("branches are sorted lexicographically (main before release-*)", () => {
@@ -424,7 +434,11 @@ describe("aggregate — SuiteStat.branches", () => {
     const runs = builds.map((b) => makeRun(b.id, [makeSuite("suite-a")]));
     const analysis = aggregate(job, builds, runs, 14, TEST_REPO);
     const suite = analysis.suites.find((s) => s.name === "suite-a");
-    expect(suite?.branches).toEqual(["main", "release-5.0", "release-5.1"]);
+    expect(suite?.branches).toStrictEqual([
+      "main",
+      "release-5.0",
+      "release-5.1",
+    ]);
   });
 
   it("release-3.11 is parsed correctly (double-digit minor version)", () => {
@@ -434,6 +448,6 @@ describe("aggregate — SuiteStat.branches", () => {
     const runs = [makeRun("1", [makeSuite("suite-a")])];
     const analysis = aggregate(job, builds, runs, 14, TEST_REPO);
     const suite = analysis.suites.find((s) => s.name === "suite-a");
-    expect(suite?.branches).toEqual(["release-3.11"]);
+    expect(suite?.branches).toStrictEqual(["release-3.11"]);
   });
 });

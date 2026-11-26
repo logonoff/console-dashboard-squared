@@ -22,7 +22,10 @@ export interface PromptInput {
 }
 
 function escapeTableCell(s: string): string {
-  return s.replace(/\|/g, "\\|").replace(/\r?\n/g, " ").slice(0, 160);
+  return s
+    .replaceAll("|", String.raw`\|`)
+    .replaceAll(/\r?\n/g, " ")
+    .slice(0, 160);
 }
 
 function pct(rate: number): number {
@@ -30,7 +33,9 @@ function pct(rate: number): number {
 }
 
 function jiraVersion(input: PromptInput): string | null {
-  if (input.versionOverride) return input.versionOverride;
+  if (input.versionOverride) {
+    return input.versionOverride;
+  }
   return branchToJiraVersion(input.analysis.job.branch, input.devVersion);
 }
 
@@ -64,9 +69,14 @@ export function generateBugPrompt(input: PromptInput): {
   dptoolsAlreadyLinked: boolean;
 } {
   const { analysis, suite, repo } = input;
-  const component =
-    JIRA.components[repo.component as keyof typeof JIRA.components] ??
-    ({ id: "0", name: repo.component } as const);
+  const components = JIRA.components as Record<
+    string,
+    { id: string; name: string }
+  >;
+  const component = components[repo.component] ?? {
+    id: "0",
+    name: repo.component,
+  };
   const nowIso = input.nowIso ?? new Date().toISOString();
   const { job } = analysis;
 

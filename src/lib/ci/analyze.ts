@@ -80,7 +80,9 @@ export async function analyzeBuild(build: Build): Promise<RunResult> {
   const results = await Promise.allSettled(
     paths.map(async (rel) => {
       const xml = await gcsGetText(`${pfx}${rel}`);
-      if (!xml) return { rel, suites: [] as SuiteResult[] };
+      if (!xml) {
+        return { rel, suites: [] as SuiteResult[] };
+      }
       const { suites } = parseJunit(xml);
       return { rel, suites };
     }),

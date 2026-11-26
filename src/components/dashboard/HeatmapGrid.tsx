@@ -16,10 +16,18 @@ interface Props {
 }
 
 function gridCellClass(rate: number): string {
-  if (rate === 0) return styles.gridCell0;
-  if (rate <= 0.1) return styles.gridCell10;
-  if (rate <= 0.25) return styles.gridCell25;
-  if (rate <= 0.5) return styles.gridCell50;
+  if (rate === 0) {
+    return styles.gridCell0;
+  }
+  if (rate <= 0.1) {
+    return styles.gridCell10;
+  }
+  if (rate <= 0.25) {
+    return styles.gridCell25;
+  }
+  if (rate <= 0.5) {
+    return styles.gridCell50;
+  }
   return styles.gridCell100;
 }
 
@@ -34,13 +42,18 @@ export function HeatmapGrid({
   const [hovered, setHovered] = useState<SuiteStat | null>(null);
 
   const visible = analysis.suites.filter((s) => {
-    if (!showLowSample && isLowSampleSuite(s)) return false;
-    if (!showCiOperator && isCiStepSuite(s)) return false;
+    if (!showLowSample && isLowSampleSuite(s)) {
+      return false;
+    }
+    if (!showCiOperator && isCiStepSuite(s)) {
+      return false;
+    }
     if (
       suiteFilter &&
       !s.name.toLowerCase().includes(suiteFilter.toLowerCase())
-    )
+    ) {
       return false;
+    }
     return true;
   });
 
@@ -78,11 +91,21 @@ export function HeatmapGrid({
                 type="button"
                 className={`${styles.gridCell} ${gridCellClass(rate)}`}
                 aria-label={`${suite.name} — ${Math.round(rate * 100)}% ${metric}`}
-                onMouseEnter={() => setHovered(suite)}
-                onMouseLeave={() => setHovered(null)}
-                onFocus={() => setHovered(suite)}
-                onBlur={() => setHovered(null)}
-                onClick={() => onSelectSuite(suite)}
+                onMouseEnter={() => {
+                  setHovered(suite);
+                }}
+                onMouseLeave={() => {
+                  setHovered(null);
+                }}
+                onFocus={() => {
+                  setHovered(suite);
+                }}
+                onBlur={() => {
+                  setHovered(null);
+                }}
+                onClick={() => {
+                  onSelectSuite(suite);
+                }}
               />
             </Tooltip>
           );

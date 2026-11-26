@@ -31,7 +31,7 @@ export function groupQePatches(runs: QeAgentSuiteRun[]): QePatchGroup[] {
   const byContent = new Map<string, QePatchGroup>();
   for (const run of runs) {
     // Runs arrive newest-first from aggregation — append preserves that order.
-    if (run.patchContent != null) {
+    if (run.patchContent !== null) {
       const existing = byContent.get(run.patchContent);
       if (existing) {
         existing.runs.push(run);
@@ -51,8 +51,10 @@ export function groupQePatches(runs: QeAgentSuiteRun[]): QePatchGroup[] {
 export function qeVerificationText(run: QeAgentSuiteRun): string {
   const status = run.verificationStatus ?? "unknown";
   const parts: string[] = [status];
-  if (run.reason) parts.push(`reason: ${run.reason}`);
-  if (run.verifiedRuns != null && run.verifiedRuns > 0) {
+  if (run.reason) {
+    parts.push(`reason: ${run.reason}`);
+  }
+  if (run.verifiedRuns !== null && run.verifiedRuns > 0) {
     parts.push(
       `${run.verifiedRuns} verified run${run.verifiedRuns !== 1 ? "s" : ""}`,
     );
@@ -76,7 +78,7 @@ export function renderQePatchFacts(
 
   const runRows = patchRuns
     .map((r) => {
-      const pr = r.prNumber != null ? `#${r.prNumber}` : "—";
+      const pr = r.prNumber !== null ? `#${r.prNumber}` : "—";
       const date = r.startedIso.slice(0, 10);
       return `| \`${r.buildId}\` | ${date} | ${pr} | ${qeVerificationText(r)} | yes |`;
     })
@@ -93,8 +95,8 @@ export function renderQePatchFacts(
     "",
   ];
 
-  groups.forEach((group, i) => {
-    const newest = group.runs[0];
+  for (const [i, group] of groups.entries()) {
+    const [newest] = group.runs;
     const label =
       `#### Patch ${i + 1} — seen in ${group.runs.length} run${group.runs.length !== 1 ? "s" : ""}` +
       ` (newest build \`${newest.buildId}\`, ${newest.startedIso.slice(0, 10)})`;
@@ -106,7 +108,7 @@ export function renderQePatchFacts(
       ...new Set(
         group.runs
           .map((r) => r.testedCommit)
-          .filter((c): c is string => c != null),
+          .filter((c): c is string => c !== null),
       ),
     ];
 
@@ -120,9 +122,9 @@ export function renderQePatchFacts(
       `- Builds: ${buildIds(group.runs)}`,
     ].join("\n");
 
-    if (i < QE_PATCH_INLINE_LIMIT && group.content != null) {
+    if (i < QE_PATCH_INLINE_LIMIT && group.content !== null) {
       sections.push(label, "", meta, "", "````diff", group.content, "````", "");
-    } else if (group.content == null) {
+    } else if (group.content === null) {
       const link = newest.patchPath
         ? gcsObjectUrl(newest.patchPath)
         : "(patch file not found in this run's artifacts)";
@@ -147,7 +149,7 @@ export function renderQePatchFacts(
         "",
       );
     }
-  });
+  }
 
   return sections.join("\n");
 }

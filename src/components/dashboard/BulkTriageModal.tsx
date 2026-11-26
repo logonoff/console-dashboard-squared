@@ -53,8 +53,12 @@ export function BulkTriageModal({
   const actionableCount = actionableSuites(analysis, options).length;
 
   const includes: string[] = [];
-  if (showLowSample) includes.push("low-sample & healthy suites");
-  if (showCiSteps) includes.push("CI step results");
+  if (showLowSample) {
+    includes.push("low-sample & healthy suites");
+  }
+  if (showCiSteps) {
+    includes.push("CI step results");
+  }
 
   const origin = typeof window !== "undefined" ? window.location.origin : "";
 
@@ -68,9 +72,15 @@ export function BulkTriageModal({
     } else {
       params.set("job", analysis.job.name);
     }
-    if (showLowSample) params.set("showLowSample", "1");
-    if (showCiSteps) params.set("showCiSteps", "1");
-    if (qeFixesOnly) params.set("qeFixesOnly", "1");
+    if (showLowSample) {
+      params.set("showLowSample", "1");
+    }
+    if (showCiSteps) {
+      params.set("showCiSteps", "1");
+    }
+    if (qeFixesOnly) {
+      params.set("qeFixesOnly", "1");
+    }
     return `${origin}/api/bulk-prompt?${params}`;
   }, [analysis, repo.repo, origin, showLowSample, showCiSteps, qeFixesOnly]);
 

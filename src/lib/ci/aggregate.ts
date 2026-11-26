@@ -48,10 +48,18 @@ function cellState(run: RunResult, suiteName: string): CellState {
     return "nodata";
   }
   const suite = run.suites.find((s) => s.name === suiteName);
-  if (!suite) return "absent";
-  if (!suite.ran) return "skip";
-  if (suite.counts.failed > 0) return "fail";
-  if (suite.counts.flaked > 0) return "flake";
+  if (!suite) {
+    return "absent";
+  }
+  if (!suite.ran) {
+    return "skip";
+  }
+  if (suite.counts.failed > 0) {
+    return "fail";
+  }
+  if (suite.counts.flaked > 0) {
+    return "flake";
+  }
   return "pass";
 }
 
@@ -59,11 +67,11 @@ function topMessages(messages: string[]): FailureMessageBucket[] {
   const freq = new Map<string, number>();
   for (const m of messages) {
     // Normalise line endings and collapse multi-spaces for bucketing
-    const key = m.replace(/\s+/g, " ").trim();
+    const key = m.replaceAll(/\s+/g, " ").trim();
     freq.set(key, (freq.get(key) ?? 0) + 1);
   }
   return [...freq.entries()]
-    .sort((a, b) => b[1] - a[1])
+    .toSorted((a, b) => b[1] - a[1])
     .slice(0, TOP_MESSAGES_PER_CASE)
     .map(([message, count]) => ({ message, type: null, count }));
 }
@@ -96,17 +104,24 @@ export function aggregate(
   let excluded = 0;
   let errored = 0;
   for (const r of runs) {
-    if (r.status === "analyzed") analyzed++;
-    else if (r.status === "no-artifact") noArtifact++;
-    else if (r.status === "excluded") excluded++;
-    else if (r.status === "error") errored++;
+    if (r.status === "analyzed") {
+      analyzed += 1;
+    } else if (r.status === "no-artifact") {
+      noArtifact += 1;
+    } else if (r.status === "excluded") {
+      excluded += 1;
+    } else {
+      errored += 1;
+    }
   }
 
   // Collect all suite names that appear in at least one analyzed run
   const analyzedRuns = runs.filter((r) => r.status === "analyzed");
   const suiteNames = new Set<string>();
   for (const r of analyzedRuns) {
-    for (const s of r.suites) suiteNames.add(s.name);
+    for (const s of r.suites) {
+      suiteNames.add(s.name);
+    }
   }
 
   const suiteStats: SuiteStat[] = [];
@@ -151,7 +166,7 @@ export function aggregate(
             spyglassUrl: build.spyglassUrl,
             prNumber: build.prNumber,
             classifications: cls,
-            hasPatch: targeted && qe.patchPath != null,
+            hasPatch: targeted && qe.patchPath !== null,
             verificationStatus: qe.verificationStatus,
             verifiedRuns: qe.verifiedRuns,
             reason: qe.reason,
@@ -165,27 +180,39 @@ export function aggregate(
         }
       }
 
-      if (run.status !== "analyzed") continue;
+      if (run.status !== "analyzed") {
+        continue;
+      }
       const suite = run.suites.find((s) => s.name === suiteName);
-      if (!suite) continue;
+      if (!suite) {
+        continue;
+      }
 
       // Grab searchTerm from first suite with a file attr
       if (searchTerm === suiteName && suite.file) {
         searchTerm = suite.file;
       }
 
-      if (!suite.ran) continue; // entirely skipped — excluded from denominator
-      appearedIn++;
-      if (build.prNumber != null) totalPRSet.add(build.prNumber);
+      if (!suite.ran) {
+        continue;
+      } // entirely skipped — excluded from denominator
+      appearedIn += 1;
+      if (build.prNumber !== null) {
+        totalPRSet.add(build.prNumber);
+      }
       const branch = repoBranchFromJobName(repo, build.jobName);
-      if (branch) branchSet.add(branch);
+      if (branch) {
+        branchSet.add(branch);
+      }
 
       const hasHardFail = suite.counts.failed > 0;
       const hasFlake = suite.counts.flaked > 0;
 
       if (hasHardFail) {
-        failedIn++;
-        if (build.prNumber != null) unhealthyPRs.add(build.prNumber);
+        failedIn += 1;
+        if (build.prNumber !== null) {
+          unhealthyPRs.add(build.prNumber);
+        }
         if (failingBuildIds.length < SAMPLE_FAILING_RUNS) {
           failingBuildIds.push(build.id);
         }
@@ -196,18 +223,26 @@ export function aggregate(
               caseFailures.set(c.name, { failedIn: 0, messages: [] });
             }
             const entry = caseFailures.get(c.name);
-            if (!entry) continue;
-            entry.failedIn++;
-            if (c.failureMessage) entry.messages.push(c.failureMessage);
+            if (!entry) {
+              continue;
+            }
+            entry.failedIn += 1;
+            if (c.failureMessage) {
+              entry.messages.push(c.failureMessage);
+            }
           }
         }
       } else if (hasFlake) {
-        flakedIn++;
-        if (build.prNumber != null) unhealthyPRs.add(build.prNumber);
+        flakedIn += 1;
+        if (build.prNumber !== null) {
+          unhealthyPRs.add(build.prNumber);
+        }
       }
     }
 
-    if (appearedIn === 0) continue; // never ran in any build
+    if (appearedIn === 0) {
+      continue;
+    } // never ran in any build
 
     const failureRate = failedIn / appearedIn;
     const flakeRate = flakedIn / appearedIn;
@@ -216,7 +251,7 @@ export function aggregate(
 
     // Build topCases sorted by failedIn desc
     const topCases: TopCase[] = [...caseFailures.entries()]
-      .sort((a, b) => b[1].failedIn - a[1].failedIn)
+      .toSorted((a, b) => b[1].failedIn - a[1].failedIn)
       .slice(0, TOP_CASES)
       .map(([name, data]) => ({
         name,
@@ -244,7 +279,7 @@ export function aggregate(
       distinctPRs: unhealthyPRs.size,
       totalPRs: totalPRSet.size,
       cells,
-      branches: [...branchSet].sort(),
+      branches: [...branchSet].toSorted(),
       ...(qeRuns.length > 0
         ? {
             qeAgent: {
@@ -259,7 +294,7 @@ export function aggregate(
   }
 
   // Default sort: impact desc, unhealthyRate desc
-  suiteStats.sort(
+  const sortedStats = suiteStats.toSorted(
     (a, b) => b.impact - a.impact || b.unhealthyRate - a.unhealthyRate,
   );
 
@@ -270,7 +305,7 @@ export function aggregate(
     windowEndIso,
     builds,
     runs,
-    suites: suiteStats,
+    suites: sortedStats,
     counts: { total: runs.length, analyzed, noArtifact, excluded, errored },
     generatedAtIso: now.toISOString(),
   };

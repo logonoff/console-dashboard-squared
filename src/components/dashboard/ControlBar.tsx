@@ -22,9 +22,10 @@ import { AGGREGATE_BRANCH } from "@/lib/ci/constants";
 import type { Repository } from "@/lib/ci/repository";
 import type { BranchEntry, JobRef } from "@/lib/ci/types";
 
+export { AGGREGATE_BRANCH } from "@/lib/ci/constants";
+
 export type MetricKey = "unhealthyRate" | "failureRate" | "flakeRate";
 export type ViewKey = "matrix" | "grid" | "table" | "timings";
-export { AGGREGATE_BRANCH };
 
 interface Props {
   repositories: Repository[];
@@ -76,13 +77,17 @@ function RepoSelect({
       selected={value.repo}
       onSelect={(_e, v) => {
         const repo = repositories.find((r) => r.repo === v);
-        if (repo) onChange(repo);
+        if (repo) {
+          onChange(repo);
+        }
         setOpen(false);
       }}
       toggle={(ref) => (
         <MenuToggle
           ref={ref}
-          onClick={() => setOpen(!open)}
+          onClick={() => {
+            setOpen(!open);
+          }}
           isExpanded={open}
           style={{ minWidth: 160 }}
         >
@@ -123,7 +128,9 @@ function BranchSelect({
       toggle={(ref) => (
         <MenuToggle
           ref={ref}
-          onClick={() => setOpen(!open)}
+          onClick={() => {
+            setOpen(!open);
+          }}
           isExpanded={open}
           style={{ minWidth: 130 }}
         >
@@ -164,6 +171,7 @@ function JobSelect({
 }) {
   const [open, setOpen] = useState(false);
   // Snapshot at mount: staleness is a 30-day threshold, per-render drift is irrelevant.
+  // oxlint-disable-next-line react/hook-use-state -- the setter is intentionally unused
   const [now] = useState(Date.now);
   const STALE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
@@ -179,7 +187,11 @@ function JobSelect({
       toggle={(ref) => (
         <MenuToggle
           ref={ref}
-          onClick={() => !disabled && setOpen(!open)}
+          onClick={() => {
+            if (!disabled) {
+              setOpen(!open);
+            }
+          }}
           isExpanded={open && !disabled}
           isDisabled={disabled}
           style={{ minWidth: 200 }}
@@ -231,7 +243,9 @@ function WindowSelect({
       toggle={(ref) => (
         <MenuToggle
           ref={ref}
-          onClick={() => setOpen(!open)}
+          onClick={() => {
+            setOpen(!open);
+          }}
           isExpanded={open}
           style={{ minWidth: 90 }}
         >
@@ -324,26 +338,34 @@ export function ControlBar({
                   text="Table"
                   buttonId="view-table"
                   isSelected={view === "table"}
-                  onChange={() => onViewChange("table")}
+                  onChange={() => {
+                    onViewChange("table");
+                  }}
                 />
                 <ToggleGroupItem
                   text="Matrix"
                   buttonId="view-matrix"
                   isSelected={view === "matrix"}
-                  onChange={() => onViewChange("matrix")}
+                  onChange={() => {
+                    onViewChange("matrix");
+                  }}
                 />
                 <ToggleGroupItem
                   text="Grid"
                   buttonId="view-grid"
                   isSelected={view === "grid"}
-                  onChange={() => onViewChange("grid")}
+                  onChange={() => {
+                    onViewChange("grid");
+                  }}
                 />
                 {selectedRepo.repo === "openshift/console" && hasCrpTimings && (
                   <ToggleGroupItem
                     text="CRP timings"
                     buttonId="view-timings"
                     isSelected={view === "timings"}
-                    onChange={() => onViewChange("timings")}
+                    onChange={() => {
+                      onViewChange("timings");
+                    }}
                   />
                 )}
               </ToggleGroup>
@@ -360,19 +382,25 @@ export function ControlBar({
                     text="Unhealthy"
                     buttonId="m-unhealthy"
                     isSelected={metric === "unhealthyRate"}
-                    onChange={() => onMetricChange("unhealthyRate")}
+                    onChange={() => {
+                      onMetricChange("unhealthyRate");
+                    }}
                   />
                   <ToggleGroupItem
                     text="Failures"
                     buttonId="m-fail"
                     isSelected={metric === "failureRate"}
-                    onChange={() => onMetricChange("failureRate")}
+                    onChange={() => {
+                      onMetricChange("failureRate");
+                    }}
                   />
                   <ToggleGroupItem
                     text="Flakes"
                     buttonId="m-flake"
                     isSelected={metric === "flakeRate"}
-                    onChange={() => onMetricChange("flakeRate")}
+                    onChange={() => {
+                      onMetricChange("flakeRate");
+                    }}
                   />
                 </ToggleGroup>
               </Tooltip>
@@ -386,8 +414,12 @@ export function ControlBar({
               <SearchInput
                 placeholder="Filter suites…"
                 value={suiteFilter}
-                onChange={(_e, v) => onSuiteFilterChange(v)}
-                onClear={() => onSuiteFilterChange("")}
+                onChange={(_e, v) => {
+                  onSuiteFilterChange(v);
+                }}
+                onClear={() => {
+                  onSuiteFilterChange("");
+                }}
                 style={{ minWidth: 180 }}
               />
             </ToolbarItem>
@@ -399,7 +431,9 @@ export function ControlBar({
                 <Switch
                   label="Low-sample & healthy suites"
                   isChecked={showLowSample}
-                  onChange={(_e, checked) => onShowLowSampleChange(checked)}
+                  onChange={(_e, checked) => {
+                    onShowLowSampleChange(checked);
+                  }}
                   aria-label="Show low sample suites"
                 />
               </Tooltip>
@@ -412,7 +446,9 @@ export function ControlBar({
                 <Switch
                   label="CI step results"
                   isChecked={showCiOperator}
-                  onChange={(_e, checked) => onShowCiOperatorChange(checked)}
+                  onChange={(_e, checked) => {
+                    onShowCiOperatorChange(checked);
+                  }}
                   aria-label="Show CI operator step results"
                 />
               </Tooltip>
@@ -426,9 +462,9 @@ export function ControlBar({
                   <Switch
                     label="QE-agent fixes only"
                     isChecked={onlyQeAgentFixes}
-                    onChange={(_e, checked) =>
-                      onOnlyQeAgentFixesChange(checked)
-                    }
+                    onChange={(_e, checked) => {
+                      onOnlyQeAgentFixesChange(checked);
+                    }}
                     aria-label="Filter suites with QE-agent fixes"
                   />
                 </Tooltip>

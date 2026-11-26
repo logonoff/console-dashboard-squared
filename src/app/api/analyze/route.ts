@@ -4,13 +4,23 @@ import { analyzeBuild } from "@/lib/ci/analyze";
 import { fetchCatalog } from "@/lib/ci/catalog";
 import { pool } from "@/lib/ci/concurrency";
 import { jobNameRE, objectPrefixRE, parseRepoParam } from "@/lib/ci/repository";
-import type { Build, BuildId, RunResult } from "@/lib/ci/types";
+import type { Build, RunResult } from "@/lib/ci/types";
 
 export const maxDuration = 60;
 
 const BATCH_CAP = Number(process.env.CI_ANALYZE_BATCH ?? "8");
 const CONCURRENCY = Number(process.env.CI_MAX_CONCURRENCY ?? "6");
 const BUILD_ID_RE = /^\d{15,25}$/;
+
+interface AnalyzeBody {
+  repo?: string;
+  job?: string;
+  builds?: unknown[];
+  force?: boolean;
+}
+
+const str = (v: unknown): string => (typeof v === "string" ? v : "");
+const num = (v: unknown): number => (typeof v === "number" ? v : 0);
 
 /** Validate job name is in the catalog (SSRF guard). */
 async function validateJob(
@@ -28,14 +38,9 @@ async function validateJob(
 }
 
 export async function POST(req: Request) {
-  let body: {
-    repo?: string;
-    job?: string;
-    builds?: unknown[];
-    force?: boolean;
-  };
+  let body: AnalyzeBody;
   try {
-    body = await req.json();
+    body = (await req.json()) as AnalyzeBody;
   } catch {
     return Response.json({ error: "Invalid JSON" }, { status: 400 });
   }
@@ -77,8 +82,8 @@ export async function POST(req: Request) {
       return Response.json({ error: "Invalid build object" }, { status: 400 });
     }
     const b = raw as Record<string, unknown>;
-    const id = String(b.id ?? "");
-    const objectPrefix = String(b.objectPrefix ?? "");
+    const id = str(b.id);
+    const objectPrefix = str(b.objectPrefix);
     if (!BUILD_ID_RE.test(id)) {
       return Response.json(
         { error: `Invalid buildId: ${id}` },
@@ -92,18 +97,18 @@ export async function POST(req: Request) {
       );
     }
     validatedBuilds.push({
-      id: id as BuildId,
+      id,
       jobName,
-      result: (b.result as Build["result"]) ?? "FAILURE",
-      startedIso: String(b.startedIso ?? ""),
-      startedMs: Number(b.startedMs ?? 0),
-      durationMs: Number(b.durationMs ?? 0),
-      prNumber: b.prNumber != null ? Number(b.prNumber) : null,
-      prTitle: b.prTitle != null ? String(b.prTitle) : null,
-      prAuthor: b.prAuthor != null ? String(b.prAuthor) : null,
-      baseRef: String(b.baseRef ?? ""),
+      result: (b.result as Build["result"] | undefined) ?? "FAILURE",
+      startedIso: str(b.startedIso),
+      startedMs: num(b.startedMs),
+      durationMs: num(b.durationMs),
+      prNumber: typeof b.prNumber === "number" ? b.prNumber : null,
+      prTitle: typeof b.prTitle === "string" ? b.prTitle : null,
+      prAuthor: typeof b.prAuthor === "string" ? b.prAuthor : null,
+      baseRef: str(b.baseRef),
       objectPrefix,
-      spyglassUrl: String(b.spyglassUrl ?? ""),
+      spyglassUrl: str(b.spyglassUrl),
     });
   }
 
@@ -118,7 +123,9 @@ export async function POST(req: Request) {
     // Return cached result for immutable terminal builds
     if (!force) {
       const cached = await cache.get<RunResult>(keys.runResult(build.id));
-      if (cached) return cached;
+      if (cached) {
+        return cached;
+      }
     }
 
     const result = await analyzeBuild(build);

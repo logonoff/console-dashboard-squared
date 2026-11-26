@@ -28,7 +28,7 @@ export async function POST(req: Request) {
       { status: 400 },
     );
   }
-  const job = body.job;
+  const { job } = body;
   if (typeof job !== "string" || !jobNameRE(repo).test(job)) {
     return Response.json({ error: "Invalid Console job" }, { status: 400 });
   }

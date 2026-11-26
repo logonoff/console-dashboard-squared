@@ -15,7 +15,7 @@ function qeRun(
     buildId,
     startedIso: "2026-10-19T00:59:47Z",
     spyglassUrl: "https://prow.ci.openshift.org/view/gs/x",
-    prNumber: 17377,
+    prNumber: 17_377,
     classifications: [],
     hasPatch: true,
     verificationStatus: "unverified",
@@ -35,7 +35,7 @@ function qeRun(
   };
 }
 
-describe("groupQePatches", () => {
+describe("QE patch grouping", () => {
   it("deduplicates identical patch content across runs", () => {
     const groups = groupQePatches([
       qeRun("1", { patchContent: "same" }),
@@ -43,8 +43,8 @@ describe("groupQePatches", () => {
       qeRun("3", { patchContent: "other" }),
     ]);
     expect(groups).toHaveLength(2);
-    expect(groups[0]?.runs.map((r) => r.buildId)).toEqual(["1", "2"]);
-    expect(groups[1]?.runs.map((r) => r.buildId)).toEqual(["3"]);
+    expect(groups[0]?.runs.map((r) => r.buildId)).toStrictEqual(["1", "2"]);
+    expect(groups[1]?.runs.map((r) => r.buildId)).toStrictEqual(["3"]);
   });
 
   it("never merges runs whose patch content is unavailable", () => {
@@ -57,7 +57,7 @@ describe("groupQePatches", () => {
   });
 });
 
-describe("qeVerificationText", () => {
+describe("QE verification labels", () => {
   it("includes the reason and verified run count", () => {
     expect(qeVerificationText(qeRun("1", { reason: "lint failed" }))).toBe(
       "unverified — reason: lint failed",
@@ -77,7 +77,7 @@ describe("qeVerificationText", () => {
   });
 });
 
-describe("renderQePatchFacts", () => {
+describe("QE patch fact rendering", () => {
   it("inlines the first patches and links the rest", () => {
     const runs = Array.from({ length: QE_PATCH_INLINE_LIMIT + 2 }, (_, i) =>
       qeRun(`21100000000000000${i}0`),

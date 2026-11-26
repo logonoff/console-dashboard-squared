@@ -18,6 +18,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
+// oxlint-disable-next-line typescript/strict-void-return -- promisify's callback-style overload types confuse the void check
 const execFileAsync = promisify(execFile);
 
 const GCLOUD_TIMEOUT_MS = 10_000;
@@ -34,7 +35,9 @@ let inFlight: Promise<string | null> | null = null;
 let gcloudUnavailable = false;
 
 async function mintFromGcloud(): Promise<string | null> {
-  if (gcloudUnavailable) return null;
+  if (gcloudUnavailable) {
+    return null;
+  }
   try {
     const { stdout } = await execFileAsync(
       "gcloud",
@@ -47,8 +50,9 @@ async function mintFromGcloud(): Promise<string | null> {
     return token.length > 0 ? token : null;
   } catch (err) {
     // ENOENT means gcloud is not installed — stop retrying it every request.
-    if ((err as NodeJS.ErrnoException).code === "ENOENT")
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
       gcloudUnavailable = true;
+    }
     return null;
   }
 }
@@ -60,10 +64,16 @@ async function mintFromGcloud(): Promise<string | null> {
  */
 export async function getGoogleAccessToken(): Promise<string | null> {
   const fromEnv = process.env.GOOGLE_ACCESS_TOKEN?.trim();
-  if (fromEnv) return fromEnv;
+  if (fromEnv) {
+    return fromEnv;
+  }
 
-  if (cached && Date.now() < cached.expiresAtMs) return cached.token;
-  if (inFlight) return inFlight;
+  if (cached && Date.now() < cached.expiresAtMs) {
+    return cached.token;
+  }
+  if (inFlight) {
+    return inFlight;
+  }
 
   inFlight = (async () => {
     const token = await mintFromGcloud();

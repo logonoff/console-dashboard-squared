@@ -28,7 +28,9 @@ export const GCS_AUTH_HINT =
 // ---------------------------------------------------------------------------
 
 function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
 }
 
 function isRetriable(status: number): boolean {
@@ -38,7 +40,9 @@ function isRetriable(status: number): boolean {
 async function fetchWithRetry(url: string, attempt = 0): Promise<Response> {
   const token = await getGoogleAccessToken();
   const headers: Record<string, string> = { "User-Agent": USER_AGENT };
-  if (token) headers.Authorization = `Bearer ${token}`;
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
 
   const res = await fetch(url, {
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
@@ -52,7 +56,7 @@ async function fetchWithRetry(url: string, attempt = 0): Promise<Response> {
     return fetchWithRetry(url, attempt + 1);
   }
   if (!res.ok && isRetriable(res.status) && attempt < MAX_RETRIES - 1) {
-    const delay = 1_000 * 2 ** attempt + Math.random() * 500;
+    const delay = 1000 * 2 ** attempt + Math.random() * 500;
     await sleep(delay);
     return fetchWithRetry(url, attempt + 1);
   }
@@ -101,8 +105,12 @@ export async function gcsListPage(opts: {
     maxResults: String(opts.maxResults ?? 1000),
     fields: opts.fields ?? "items(name,size,updated),prefixes,nextPageToken",
   });
-  if (opts.delimiter) params.set("delimiter", opts.delimiter);
-  if (opts.pageToken) params.set("pageToken", opts.pageToken);
+  if (opts.delimiter) {
+    params.set("delimiter", opts.delimiter);
+  }
+  if (opts.pageToken) {
+    params.set("pageToken", opts.pageToken);
+  }
 
   const res = await fetchWithRetry(`${GCS_API}?${params}`);
   if (!res.ok) {
@@ -111,7 +119,11 @@ export async function gcsListPage(opts: {
       `GCS list ${opts.prefix}: ${describeError(res.status, text)}`,
     );
   }
-  const json = await res.json();
+  const json = (await res.json()) as Partial<{
+    items: GcsListItem[];
+    prefixes: string[];
+    nextPageToken: string;
+  }>;
   return {
     items: json.items ?? [],
     prefixes: json.prefixes ?? [],
@@ -148,9 +160,11 @@ export async function* gcsListAll(prefix: string): AsyncGenerator<string> {
  * Enforces a 25 MB hard cap.
  */
 export async function gcsGetText(objectPath: string): Promise<string | null> {
-  const url = `${GCS_MEDIA}/${encodeURIComponent(objectPath).replace(/%2F/g, "/")}`;
+  const url = `${GCS_MEDIA}/${encodeURIComponent(objectPath).replaceAll("%2F", "/")}`;
   const res = await fetchWithRetry(url);
-  if (res.status === 404) return null;
+  if (res.status === 404) {
+    return null;
+  }
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -177,9 +191,11 @@ export async function gcsGetText(objectPath: string): Promise<string | null> {
 export async function gcsGetBuffer(
   objectPath: string,
 ): Promise<Uint8Array | null> {
-  const url = `${GCS_MEDIA}/${encodeURIComponent(objectPath).replace(/%2F/g, "/")}`;
+  const url = `${GCS_MEDIA}/${encodeURIComponent(objectPath).replaceAll("%2F", "/")}`;
   const res = await fetchWithRetry(url);
-  if (res.status === 404) return null;
+  if (res.status === 404) {
+    return null;
+  }
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(

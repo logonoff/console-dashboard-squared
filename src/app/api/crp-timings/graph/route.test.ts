@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Cache } from "@/lib/cache";
 import { fetchCatalog } from "@/lib/ci/catalog";
 import { fetchCrpTimings } from "@/lib/ci/crp";
 import {
@@ -23,16 +24,20 @@ const cache = vi.hoisted(() => ({
       (key: unknown, ttl: unknown, load: () => unknown) => Promise<unknown>
     >(),
 }));
-vi.mock("@/lib/cache", () => ({ getCache: () => cache }));
-vi.mock("@/lib/ci/catalog", () => ({
+vi.mock(import("@/lib/cache"), () => ({
+  getCache: () => cache as unknown as Cache,
+}));
+vi.mock(import("@/lib/ci/catalog"), () => ({
   fetchCatalog: vi.fn<typeof fetchCatalog>(),
 }));
-vi.mock("@/lib/ci/prow", () => ({
+vi.mock(import("@/lib/ci/prow"), () => ({
   fetchBuildsInWindow: vi.fn<typeof fetchBuildsInWindow>(),
 }));
-vi.mock("@/lib/ci/gcs", () => ({ gcsGetText: vi.fn<typeof gcsGetText>() }));
-vi.mock("@/lib/ci/crp", async (original) => ({
-  ...(await original<object>()),
+vi.mock(import("@/lib/ci/gcs"), () => ({
+  gcsGetText: vi.fn<typeof gcsGetText>(),
+}));
+vi.mock(import("@/lib/ci/crp"), async (original) => ({
+  ...(await original()),
   fetchCrpTimings: vi.fn<typeof fetchCrpTimings>(),
 }));
 
@@ -42,10 +47,10 @@ const build: Build = {
   result: "FAILURE",
   jobName: job,
   startedIso: "2026-10-13T13:45:40.000Z",
-  startedMs: 1791899140000,
+  startedMs: 1_791_899_140_000,
   durationMs: 1,
   objectPrefix: `pr-logs/pull/openshift_console/17379/${job}/2110003893407584256/`,
-  prNumber: 17379,
+  prNumber: 17_379,
   prTitle: null,
   prAuthor: null,
   baseRef: "main",
@@ -54,7 +59,7 @@ const build: Build = {
 const loads = parseCrpTimings(
   readFileSync(
     path.join(
-      __dirname,
+      import.meta.dirname,
       "../../../../lib/ci/__fixtures__/crp-blame-timings.json",
     ),
     "utf8",
@@ -71,14 +76,18 @@ const result: CrpTimingResult = {
 function request(params: Record<string, string | undefined> = {}) {
   const query = new URLSearchParams({ job });
   for (const [name, value] of Object.entries(params)) {
-    if (value !== undefined) query.set(name, value);
+    if (value !== undefined) {
+      query.set(name, value);
+    }
   }
   return new Request(`http://localhost/api/crp-timings/graph?${query}`);
 }
 
 beforeEach(() => {
   vi.resetAllMocks();
-  cache.getOrLoad.mockImplementation(async (_key, _ttl, load) => load());
+  cache.getOrLoad.mockImplementation((_key, _ttl, load) =>
+    Promise.resolve(load()),
+  );
   vi.mocked(fetchCatalog).mockResolvedValue([
     {
       id: "main",
@@ -98,10 +107,12 @@ beforeEach(() => {
     truncated: false,
   });
   vi.mocked(fetchCrpTimings).mockResolvedValue(result);
-  vi.mocked(gcsGetText).mockImplementation(async (name) =>
-    name.endsWith("started.json")
-      ? '{"timestamp":1791899140}'
-      : '{"result":"FAILURE"}',
+  vi.mocked(gcsGetText).mockImplementation((name) =>
+    Promise.resolve(
+      name.endsWith("started.json")
+        ? '{"timestamp":1791899140}'
+        : '{"result":"FAILURE"}',
+    ),
   );
 });
 
@@ -175,7 +186,8 @@ describe("CRP graph PNG API", () => {
 
   it("validates the Console job against the catalog", async () => {
     vi.mocked(fetchCatalog).mockResolvedValue([]);
-    expect((await GET(request())).status).toBe(400);
+    const noCatalog = await GET(request());
+    expect(noCatalog.status).toBe(400);
     expect(fetchCrpTimings).not.toHaveBeenCalled();
   });
 
@@ -198,15 +210,19 @@ describe("CRP graph PNG API", () => {
         })),
       },
     ]);
-    vi.mocked(fetchBuildsInWindow).mockImplementation(async ({ jobName }) => ({
-      builds: [jobName === job ? build : releaseBuild],
-      pagesFetched: 1,
-      truncated: false,
-    }));
-    vi.mocked(fetchCrpTimings).mockImplementation(async (requested) => ({
-      ...result,
-      buildId: requested.id,
-    }));
+    vi.mocked(fetchBuildsInWindow).mockImplementation(({ jobName }) =>
+      Promise.resolve({
+        builds: [jobName === job ? build : releaseBuild],
+        pagesFetched: 1,
+        truncated: false,
+      }),
+    );
+    vi.mocked(fetchCrpTimings).mockImplementation((requested) =>
+      Promise.resolve({
+        ...result,
+        buildId: requested.id,
+      }),
+    );
     const url = new URL(request().url);
     url.searchParams.append("job", releaseJob);
     const response = await GET(new Request(url));
@@ -224,17 +240,20 @@ describe("CRP graph PNG API", () => {
   it("deduplicates repeated jobs and validates every shared job", async () => {
     const url = new URL(request().url);
     url.searchParams.append("job", job);
-    expect((await GET(new Request(url))).status).toBe(200);
-    expect(fetchBuildsInWindow).toHaveBeenCalledOnce();
+    const deduped = await GET(new Request(url));
+    expect(deduped.status).toBe(200);
+    expect(fetchBuildsInWindow).toHaveBeenCalledTimes(1);
     url.searchParams.append("job", job.replace("-main-", "-release-5.1-"));
-    expect((await GET(new Request(url))).status).toBe(400);
-    expect(fetchBuildsInWindow).toHaveBeenCalledOnce();
+    const invalid = await GET(new Request(url));
+    expect(invalid.status).toBe(400);
+    expect(fetchBuildsInWindow).toHaveBeenCalledTimes(1);
   });
 
   it("requires a single job for a repeated-load graph", async () => {
     const url = new URL(request({ view: "loads" }).url);
     url.searchParams.append("job", job.replace("-main-", "-release-5.1-"));
-    expect((await GET(new Request(url))).status).toBe(400);
+    const rejected = await GET(new Request(url));
+    expect(rejected.status).toBe(400);
     expect(fetchCatalog).not.toHaveBeenCalled();
   });
 
@@ -253,14 +272,16 @@ describe("CRP graph PNG API", () => {
     expect(fetchBuildsInWindow).toHaveBeenCalledWith(
       expect.objectContaining({ maxPages: 32 }),
     );
-    expect(fetchCrpTimings).toHaveBeenCalledOnce();
+    expect(fetchCrpTimings).toHaveBeenCalledTimes(1);
   });
 
   it("does not reuse the dashboard's truncated eight-page history cache", async () => {
-    cache.get.mockImplementation(async (key: string) =>
-      key.startsWith("runs:")
-        ? { builds: [], pagesFetched: 8, truncated: true }
-        : undefined,
+    cache.get.mockImplementation((key: string) =>
+      Promise.resolve(
+        key.startsWith("runs:")
+          ? { builds: [], pagesFetched: 8, truncated: true }
+          : undefined,
+      ),
     );
     const response = await GET(request());
     expect(response.status).toBe(200);
@@ -271,25 +292,33 @@ describe("CRP graph PNG API", () => {
   });
 
   it("reuses complete dashboard history without refetching it", async () => {
-    cache.get.mockImplementation(async (key: string) =>
-      key.startsWith("runs:")
-        ? { builds: [build], pagesFetched: 1, truncated: false }
-        : undefined,
+    cache.get.mockImplementation((key: string) =>
+      Promise.resolve(
+        key.startsWith("runs:")
+          ? { builds: [build], pagesFetched: 1, truncated: false }
+          : undefined,
+      ),
     );
-    expect((await GET(request())).status).toBe(200);
+    const cached = await GET(request());
+    expect(cached.status).toBe(200);
     expect(fetchBuildsInWindow).not.toHaveBeenCalled();
   });
 
-  it.each([{}, { metric: "missing" }, { view: "loads", retry: "2" }])(
-    "returns 404 when timing data, the metric, or the retry is absent: %j",
+  it("returns 404 when timing data is absent", async () => {
+    vi.mocked(fetchCrpTimings).mockResolvedValue({
+      ...result,
+      status: "no-artifact",
+      attempts: [],
+    });
+    const noData = await GET(request());
+    expect(noData.status).toBe(404);
+  });
+
+  it.each([{ metric: "missing" }, { view: "loads", retry: "2" }])(
+    "returns 404 when the metric or the retry is absent: %j",
     async (params) => {
-      if (Object.keys(params).length === 0)
-        vi.mocked(fetchCrpTimings).mockResolvedValue({
-          ...result,
-          status: "no-artifact",
-          attempts: [],
-        });
-      expect((await GET(request(params))).status).toBe(404);
+      const missing = await GET(request(params));
+      expect(missing.status).toBe(404);
     },
   );
 
@@ -300,32 +329,37 @@ describe("CRP graph PNG API", () => {
     });
     const response = await GET(request());
     expect(response.status).toBe(502);
-    expect((await response.json()).error).toContain("HTTP 403");
+    const body = (await response.json()) as { error: string };
+    expect(body.error).toContain("HTTP 403");
   });
 
   it("returns 404 for a missing build and 409 for an unfinished build", async () => {
     vi.mocked(gcsGetText).mockResolvedValue(null);
-    expect(
-      (await GET(request({ view: "loads", pr: "17379", buildId: build.id })))
-        .status,
-    ).toBe(404);
-    vi.mocked(gcsGetText).mockImplementation(async (name) =>
-      name.endsWith("started.json") ? '{"timestamp":1791899140}' : null,
+    const missing = await GET(
+      request({ view: "loads", pr: "17379", buildId: build.id }),
     );
-    expect(
-      (await GET(request({ view: "loads", pr: "17379", buildId: build.id })))
-        .status,
-    ).toBe(409);
+    expect(missing.status).toBe(404);
+    vi.mocked(gcsGetText).mockImplementation((name) =>
+      Promise.resolve(
+        name.endsWith("started.json") ? '{"timestamp":1791899140}' : null,
+      ),
+    );
+    const unfinished = await GET(
+      request({ view: "loads", pr: "17379", buildId: build.id }),
+    );
+    expect(unfinished.status).toBe(409);
   });
 
   it("shares timing caches and force refresh with the JSON endpoint", async () => {
-    cache.get.mockImplementation(async (key: string) =>
-      key.startsWith("crptimings:") ? result : undefined,
+    cache.get.mockImplementation((key: string) =>
+      Promise.resolve(key.startsWith("crptimings:") ? result : undefined),
     );
-    expect((await GET(request())).status).toBe(200);
+    const shared = await GET(request());
+    expect(shared.status).toBe(200);
     expect(fetchCrpTimings).not.toHaveBeenCalled();
-    expect((await GET(request({ force: "1" }))).status).toBe(200);
-    expect(fetchCrpTimings).toHaveBeenCalledOnce();
+    const forced = await GET(request({ force: "1" }));
+    expect(forced.status).toBe(200);
+    expect(fetchCrpTimings).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -375,9 +409,9 @@ describe("shared dashboard and PNG chart definitions", () => {
     expect(option.series).toMatchObject([
       {
         data: [
-          { value: expect.closeTo(339.4) },
-          { value: expect.closeTo(320.5) },
-          { value: expect.closeTo(314.1) },
+          { value: expect.closeTo(339.4) as number },
+          { value: expect.closeTo(320.5) as number },
+          { value: expect.closeTo(314.1) as number },
         ],
       },
     ]);

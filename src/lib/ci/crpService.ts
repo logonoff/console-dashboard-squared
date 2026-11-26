@@ -12,7 +12,9 @@ export async function loadCrpTimings(
   const key = keys.crpTimings(build.id);
   if (!force && (build.result === "SUCCESS" || build.result === "FAILURE")) {
     const cached = await cache.get<CrpTimingResult>(key);
-    if (cached) return cached;
+    if (cached) {
+      return cached;
+    }
   }
   const result = await fetchCrpTimings(build);
   if (

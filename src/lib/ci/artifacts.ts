@@ -55,7 +55,7 @@ export function junitPathsFromListing(names: string[], pfx: string): string[] {
   return names
     .filter((n) => JUNIT_RE.test(n))
     .map((n) => n.slice(pfx.length))
-    .sort();
+    .toSorted();
 }
 
 /**

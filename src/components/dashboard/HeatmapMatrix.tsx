@@ -18,9 +18,21 @@ interface Props {
 const MAX_SUITES = 150;
 
 function rateTintClass(rate: number): string {
-  if (rate >= 0.25) return styles.rateTintHigh;
-  if (rate >= 0.1) return styles.rateTintMed;
+  if (rate >= 0.25) {
+    return styles.rateTintHigh;
+  }
+  if (rate >= 0.1) {
+    return styles.rateTintMed;
+  }
   return styles.rateTintLow;
+}
+
+function formatDate(iso: string): string {
+  if (!iso) {
+    return "?";
+  }
+  const d = new Date(iso);
+  return `${(d.getMonth() + 1).toString().padStart(2, "0")}/${d.getDate().toString().padStart(2, "0")}`;
 }
 
 export function HeatmapMatrix({
@@ -35,25 +47,24 @@ export function HeatmapMatrix({
 
   const visible = suites
     .filter((s) => {
-      if (!showLowSample && isLowSampleSuite(s)) return false;
-      if (!showCiOperator && isCiStepSuite(s)) return false;
+      if (!showLowSample && isLowSampleSuite(s)) {
+        return false;
+      }
+      if (!showCiOperator && isCiStepSuite(s)) {
+        return false;
+      }
       if (
         suiteFilter &&
         !s.name.toLowerCase().includes(suiteFilter.toLowerCase())
-      )
+      ) {
         return false;
+      }
       return true;
     })
     .slice(0, MAX_SUITES);
 
   const runCount = builds.length;
   const cssVars = { "--run-count": runCount } as React.CSSProperties;
-
-  const formatDate = (iso: string): string => {
-    if (!iso) return "?";
-    const d = new Date(iso);
-    return `${(d.getMonth() + 1).toString().padStart(2, "0")}/${d.getDate().toString().padStart(2, "0")}`;
-  };
 
   return (
     <div
@@ -100,8 +111,14 @@ export function HeatmapMatrix({
               <div
                 role="gridcell"
                 className={styles.rowLabel}
-                onClick={() => onSelectSuite(suite)}
-                onKeyDown={(e) => e.key === "Enter" && onSelectSuite(suite)}
+                onClick={() => {
+                  onSelectSuite(suite);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    onSelectSuite(suite);
+                  }
+                }}
                 tabIndex={0}
               >
                 {suite.name.split("/").pop() ?? suite.name}
@@ -120,7 +137,9 @@ export function HeatmapMatrix({
                 key={b.id}
                 state={suite.cells[b.id] ?? "nodata"}
                 label={`${suite.name.split("/").pop()} — build ${b.id}`}
-                onClick={() => onSelectSuite(suite)}
+                onClick={() => {
+                  onSelectSuite(suite);
+                }}
               />
             ))}
           </div>

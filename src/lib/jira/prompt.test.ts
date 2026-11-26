@@ -3,7 +3,6 @@ import { aggregate } from "@/lib/ci/aggregate";
 import { REPOSITORIES } from "@/lib/ci/repository";
 import type {
   Build,
-  BuildId,
   CaseResult,
   JobRef,
   QeAgentRunArtifacts,
@@ -32,10 +31,10 @@ const SUITE = "dev-console/cluster-customization.spec.ts";
 
 // Three builds across two PRs (PR 17377 ran twice) — enough appearances and
 // unhealthy PRs that the main suite is not filtered as low-sample.
-const PR_NUMBERS = [17377, 17377, 17378];
+const PR_NUMBERS = [17_377, 17_377, 17_378];
 
 const builds: Build[] = PR_NUMBERS.map((prNumber, i) => ({
-  id: `211229266314631987${i}` as BuildId,
+  id: `211229266314631987${i}`,
   jobName: job.name,
   result: "FAILURE",
   startedIso: `2026-10-19T0${i}:00:00Z`,

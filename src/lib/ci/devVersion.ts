@@ -25,14 +25,18 @@ function getGitHubHeaders(): Record<string, string> {
     "User-Agent": USER_AGENT,
   };
   const token = process.env.GITHUB_TOKEN;
-  if (token) headers.Authorization = `Bearer ${token}`;
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
   return headers;
 }
 
 function parseSemver(branch: string): [number, number] | null {
-  const m = branch.match(/^release-(\d+)\.(\d+)$/);
-  if (!m) return null;
-  return [parseInt(m[1], 10), parseInt(m[2], 10)];
+  const m = /^release-(?<major>\d+)\.(?<minor>\d+)$/.exec(branch);
+  if (!m?.groups) {
+    return null;
+  }
+  return [Number(m.groups.major), Number(m.groups.minor)];
 }
 
 function semverLt(a: [number, number], b: [number, number]): boolean {
@@ -43,7 +47,7 @@ function semverLt(a: [number, number], b: [number, number]): boolean {
 function sortedReleaseBranches(names: string[]): string[] {
   return names
     .filter((n) => parseSemver(n) !== null)
-    .sort((a, b) => {
+    .toSorted((a, b) => {
       const [aMaj, aMin] = parseSemver(a) ?? [0, 0];
       const [bMaj, bMin] = parseSemver(b) ?? [0, 0];
       return aMaj - bMaj || aMin - bMin;
@@ -52,21 +56,28 @@ function sortedReleaseBranches(names: string[]): string[] {
 
 async function fetchBranches(
   repo: Repository,
-): Promise<Array<{ name: string; sha: string }>> {
-  const branches: Array<{ name: string; sha: string }> = [];
+): Promise<{ name: string; sha: string }[]> {
+  const branches: { name: string; sha: string }[] = [];
   let page = 1;
-  // eslint-disable-next-line no-constant-condition
-  while (true) {
+  for (;;) {
     const res = await fetch(
       `${GITHUB_API}/repos/${repo.repo}/branches?per_page=100&page=${page}`,
       { signal: AbortSignal.timeout(TIMEOUT_MS), headers: getGitHubHeaders() },
     );
-    if (!res.ok) throw new Error(`GitHub branches: HTTP ${res.status}`);
-    const data: Array<{ name: string; commit: { sha: string } }> =
-      await res.json();
-    for (const b of data) branches.push({ name: b.name, sha: b.commit.sha });
-    if (data.length < 100) break;
-    page++;
+    if (!res.ok) {
+      throw new Error(`GitHub branches: HTTP ${res.status}`);
+    }
+    const data = (await res.json()) as {
+      name: string;
+      commit: { sha: string };
+    }[];
+    for (const b of data) {
+      branches.push({ name: b.name, sha: b.commit.sha });
+    }
+    if (data.length < 100) {
+      break;
+    }
+    page += 1;
   }
   return branches;
 }
@@ -81,8 +92,10 @@ async function isAncestor(
     `${GITHUB_API}/repos/${repo.repo}/compare/${base}...${head}`,
     { signal: AbortSignal.timeout(TIMEOUT_MS), headers: getGitHubHeaders() },
   );
-  if (!res.ok) throw new Error(`GitHub compare: HTTP ${res.status}`);
-  const data: { ahead_by: number } = await res.json();
+  if (!res.ok) {
+    throw new Error(`GitHub compare: HTTP ${res.status}`);
+  }
+  const data = (await res.json()) as { ahead_by: number };
   return data.ahead_by === 0;
 }
 
@@ -91,7 +104,9 @@ export async function resolveDevVersion(
 ): Promise<DevVersionResult> {
   const branches = await fetchBranches(repo);
   const mainSha = branches.find((b) => b.name === "main")?.sha;
-  if (!mainSha) throw new Error("Could not find main branch on GitHub");
+  if (!mainSha) {
+    throw new Error("Could not find main branch on GitHub");
+  }
 
   const releaseBranches = sortedReleaseBranches(branches.map((b) => b.name));
   const shaMap = new Map(branches.map((b) => [b.name, b.sha]));
@@ -100,7 +115,9 @@ export async function resolveDevVersion(
   for (const branch of releaseBranches) {
     if (shaMap.get(branch) === mainSha) {
       const ver = parseSemver(branch);
-      if (!ver) continue;
+      if (!ver) {
+        continue;
+      }
       return {
         version: `${ver[0]}.${ver[1]}`,
         jiraVersion: `${ver[0]}.${ver[1]}.0`,
@@ -138,13 +155,14 @@ export async function resolveDevVersion(
   }
 
   const ver = parseSemver(answer);
-  if (!ver)
+  if (!ver) {
     return {
       version: "",
       jiraVersion: "",
       sourceBranch: "",
       resolvedVia: "unavailable",
     };
+  }
   return {
     version: `${ver[0]}.${ver[1]}`,
     jiraVersion: `${ver[0]}.${ver[1]}.0`,
@@ -165,14 +183,22 @@ export function branchToJiraVersion(
   branch: string,
   devVersion: DevVersionResult,
 ): string | null {
-  if (devVersion.resolvedVia === "unavailable") return null;
+  if (devVersion.resolvedVia === "unavailable") {
+    return null;
+  }
 
-  if (branch === "main") return devVersion.jiraVersion;
+  if (branch === "main") {
+    return devVersion.jiraVersion;
+  }
 
   const ver = parseSemver(branch);
-  if (!ver) return null;
+  if (!ver) {
+    return null;
+  }
   const devVer = parseSemver(devVersion.sourceBranch);
-  if (!devVer) return null;
+  if (!devVer) {
+    return null;
+  }
 
   if (!semverLt(ver, devVer)) {
     // At or above dev version → trunk: X.Y.0

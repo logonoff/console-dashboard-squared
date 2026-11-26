@@ -41,7 +41,9 @@ export function parseCrpTimings(text: string): CrpTiming[][] {
 export function timingDuration(load: CrpTiming[], name: string): number | null {
   let duration: number | null = null;
   for (const entry of load) {
-    if (entry.name === name) duration = (duration ?? 0) + entry.duration;
+    if (entry.name === name) {
+      duration = (duration ?? 0) + entry.duration;
+    }
   }
   return duration;
 }
@@ -50,7 +52,9 @@ export function summarizeTiming(attempt: CrpTimingAttempt, name: string) {
   const values = attempt.loads
     .map((load) => timingDuration(load, name))
     .filter((value): value is number => value !== null);
-  if (values.length === 0) return null;
+  if (values.length === 0) {
+    return null;
+  }
   return {
     mean: values.reduce((sum, value) => sum + value, 0) / values.length,
     min: Math.min(...values),

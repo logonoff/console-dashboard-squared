@@ -12,7 +12,7 @@ const MAX_BYTES = 64 * 1024 * 1024; // 64 MB
 
 export class MemoryTier implements CacheTier {
   readonly name = "memory";
-  private map = new Map<
+  private readonly map = new Map<
     string,
     { entry: CacheEntry<unknown>; bytes: number }
   >();
@@ -20,7 +20,9 @@ export class MemoryTier implements CacheTier {
 
   async get<T>(key: string): Promise<CacheEntry<T> | undefined> {
     const hit = this.map.get(key);
-    if (!hit) return undefined;
+    if (!hit) {
+      return undefined;
+    }
     // LRU: move to end
     this.map.delete(key);
     this.map.set(key, hit);
@@ -35,7 +37,7 @@ export class MemoryTier implements CacheTier {
       this.map.delete(key);
     }
     const bytes = JSON.stringify(entry.v).length;
-    this.map.set(key, { entry: entry as CacheEntry<unknown>, bytes });
+    this.map.set(key, { entry, bytes });
     this.totalBytes += bytes;
     this.evict();
   }
@@ -62,7 +64,9 @@ export class MemoryTier implements CacheTier {
     const iter = this.map.entries();
     while (this.map.size > MAX_ENTRIES || this.totalBytes > MAX_BYTES) {
       const next = iter.next();
-      if (next.done) break;
+      if (next.done) {
+        break;
+      }
       const [key, val] = next.value;
       this.totalBytes -= val.bytes;
       this.map.delete(key);

@@ -7,8 +7,10 @@ const { bulkPromptGET } = vi.hoisted(() => ({
 const { crpGraphGET } = vi.hoisted(() => ({
   crpGraphGET: vi.fn<(req: Request) => Promise<Response>>(),
 }));
-vi.mock("@/app/api/bulk-prompt/route", () => ({ GET: bulkPromptGET }));
-vi.mock("@/app/api/crp-timings/graph/route", () => ({ GET: crpGraphGET }));
+vi.mock(import("@/app/api/bulk-prompt/route"), () => ({ GET: bulkPromptGET }));
+vi.mock(import("@/app/api/crp-timings/graph/route"), () => ({
+  GET: crpGraphGET,
+}));
 
 const PROMPT = `# OCPBUGS bulk triage — openshift/console CI watcher
 
@@ -49,7 +51,8 @@ describe("console-ci-watcher preset", () => {
   it("delegates to the bulk-prompt route with fixed console parameters", async () => {
     await GET(presetRequest());
     expect(bulkPromptGET).toHaveBeenCalledTimes(1);
-    const forwarded = bulkPromptGET.mock.calls[0][0] as Request;
+    // oxlint-disable-next-line eslint/prefer-destructuring -- destructuring the hoisted mock's calls tuple breaks tsrs type resolution
+    const forwarded = bulkPromptGET.mock.calls[0][0];
     const forwardedUrl = new URL(forwarded.url);
     expect(forwardedUrl.pathname).toBe("/api/bulk-prompt");
     expect(forwardedUrl.searchParams.get("repo")).toBe("openshift/console");
@@ -60,7 +63,8 @@ describe("console-ci-watcher preset", () => {
   it("fetches the trend chart from the graph route", async () => {
     await GET(presetRequest());
     expect(crpGraphGET).toHaveBeenCalledTimes(1);
-    const graphReq = crpGraphGET.mock.calls[0][0] as Request;
+    // oxlint-disable-next-line eslint/prefer-destructuring -- destructuring the hoisted mock's calls tuple breaks tsrs type resolution
+    const graphReq = crpGraphGET.mock.calls[0][0];
     const graphUrl = new URL(graphReq.url);
     expect(graphUrl.pathname).toBe("/api/crp-timings/graph");
     expect(graphUrl.searchParams.get("view")).toBe("trend");
@@ -89,13 +93,13 @@ describe("console-ci-watcher preset", () => {
     );
     const res = await GET(presetRequest());
     expect(res.status).toBe(200);
-    expect(await res.text()).toBe(PROMPT);
+    await expect(res.text()).resolves.toBe(PROMPT);
   });
 
   it("omits the chart section when the graph returns non-SVG", async () => {
     crpGraphGET.mockResolvedValue(okPromptResponse());
     const res = await GET(presetRequest());
-    expect(await res.text()).toBe(PROMPT);
+    await expect(res.text()).resolves.toBe(PROMPT);
   });
 
   it("keeps the markdown response headers", async () => {

@@ -6,19 +6,32 @@ function abbrev(branch: string): string {
 }
 
 function csvCell(v: unknown): string {
-  const s = String(v ?? "");
+  const s =
+    v === null || v === undefined
+      ? ""
+      : typeof v === "string" || typeof v === "number"
+        ? String(v)
+        : JSON.stringify(v);
   if (s.includes(",") || s.includes('"') || s.includes("\n")) {
-    return `"${s.replace(/"/g, '""')}"`;
+    return `"${s.replaceAll('"', '""')}"`;
   }
   return s;
 }
 
 function rateLabel(rate: number): string {
   const p = Math.round(rate * 100);
-  if (p === 0) return "Healthy";
-  if (p <= 10) return "Low flakiness";
-  if (p <= 25) return "Moderate";
-  if (p <= 50) return "High";
+  if (p === 0) {
+    return "Healthy";
+  }
+  if (p <= 10) {
+    return "Low flakiness";
+  }
+  if (p <= 25) {
+    return "Moderate";
+  }
+  if (p <= 50) {
+    return "High";
+  }
   return "Critical";
 }
 
@@ -57,7 +70,9 @@ export function generateCsv(analysis: Analysis): string {
     }),
   ]);
 
-  return [headers, ...rows].map((row) => row.map(csvCell).join(",")).join("\n");
+  return [headers, ...rows]
+    .map((row) => row.map((cell) => csvCell(cell)).join(","))
+    .join("\n");
 }
 
 /** Trigger a browser download of the CSV string. */

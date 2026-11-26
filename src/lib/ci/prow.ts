@@ -23,17 +23,17 @@ export interface ProwBuild {
   SpyglassLink: string;
   ID: string;
   Started: string;
-  Duration: number; // nanoseconds as a JS number (loses precision for very large values)
+  Duration?: number; // nanoseconds as a JS number (loses precision for very large values)
   Result: string;
   Refs?: {
     base_ref?: string;
-    pulls?: Array<{
+    pulls?: {
       number?: number;
       author?: string;
       title?: string;
       link?: string;
       sha?: string;
-    }>;
+    }[];
   };
 }
 
@@ -42,10 +42,12 @@ export interface ProwBuild {
 // ---------------------------------------------------------------------------
 
 function extractAllBuilds(html: string): ProwBuild[] {
-  const m = html.match(/var\s+allBuilds\s*=\s*(\[[\s\S]*?\]);\s*\n/);
-  if (!m) return [];
+  const m = /var\s+allBuilds\s*=\s*(?<json>\[[\s\S]*?\]);\s*\n/.exec(html);
+  if (!m?.groups) {
+    return [];
+  }
   try {
-    return JSON.parse(m[1]) as ProwBuild[];
+    return JSON.parse(m.groups.json) as ProwBuild[];
   } catch {
     return [];
   }
@@ -56,12 +58,14 @@ function extractAllBuilds(html: string): ProwBuild[] {
  * that is BigInt-less-than the current oldest build's id.
  */
 function extractOlderBuildId(html: string, oldestId: BuildId): string | null {
-  const matches = [...html.matchAll(/\?buildId=(\d+)/g)].map((m) => m[1]);
+  const matches = [...html.matchAll(/\?buildId=(?<id>\d+)/g)]
+    .map((m) => m.groups?.id)
+    .filter((id): id is string => id !== undefined);
   const oldestBig = BigInt(oldestId);
   const smaller = matches
-    .map((id) => BigInt(id))
+    .map(BigInt)
     .filter((id) => id < oldestBig)
-    .sort((a, b) => (a > b ? -1 : a < b ? 1 : 0)); // descending → pick the highest one < oldest
+    .toSorted((a, b) => (a > b ? -1 : a < b ? 1 : 0)); // descending → pick the highest one < oldest
   return smaller.length > 0 ? String(smaller[0]) : null;
 }
 
@@ -82,7 +86,7 @@ export function prowToBuild(raw: ProwBuild, jobName: string): Build {
   return {
     id: raw.ID,
     jobName,
-    result: (raw.Result as ProwResult) ?? "ERROR",
+    result: (raw.Result as ProwResult | undefined) ?? "ERROR",
     startedIso: raw.Started,
     startedMs: raw.Started ? new Date(raw.Started).getTime() : 0,
     durationMs: Math.floor((raw.Duration ?? 0) / 1_000_000),
@@ -118,7 +122,7 @@ export async function fetchBuildsInWindow(opts: {
   let nextBuildId: string | null = null;
   let truncated = false;
 
-  for (let page = 0; page < maxPages; page++) {
+  for (let page = 0; page < maxPages; page += 1) {
     const url = nextBuildId ? `${baseUrl}?buildId=${nextBuildId}` : baseUrl;
 
     const res = await fetch(url, {
@@ -130,13 +134,19 @@ export async function fetchBuildsInWindow(opts: {
       throw new Error(`Prow job-history ${jobName}: HTTP ${res.status}`);
     }
     const html = await res.text();
-    pagesFetched++;
+    pagesFetched += 1;
 
     const rawBuilds = extractAllBuilds(html);
-    if (rawBuilds.length === 0) break;
+    if (rawBuilds.length === 0) {
+      break;
+    }
 
+    const oldest = rawBuilds.at(-1);
+    if (!oldest) {
+      break;
+    }
     // Track the oldest id before filtering for pagination
-    const oldestId = rawBuilds[rawBuilds.length - 1].ID;
+    const oldestId = oldest.ID;
 
     for (const raw of rawBuilds) {
       const startedMs = raw.Started ? new Date(raw.Started).getTime() : 0;
@@ -146,15 +156,19 @@ export async function fetchBuildsInWindow(opts: {
     }
 
     // If the oldest build on this page is before the cutoff we're done
-    const oldestMs = rawBuilds[rawBuilds.length - 1].Started
-      ? new Date(rawBuilds[rawBuilds.length - 1].Started).getTime()
-      : 0;
+    const oldestMs = oldest.Started ? new Date(oldest.Started).getTime() : 0;
 
-    if (oldestMs < cutoffMs) break;
+    if (oldestMs < cutoffMs) {
+      break;
+    }
 
     nextBuildId = extractOlderBuildId(html, oldestId);
-    if (!nextBuildId) break;
-    if (page === maxPages - 1) truncated = true;
+    if (!nextBuildId) {
+      break;
+    }
+    if (page === maxPages - 1) {
+      truncated = true;
+    }
   }
 
   return { builds, pagesFetched, truncated };

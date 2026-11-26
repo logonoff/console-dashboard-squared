@@ -51,8 +51,8 @@ export function findQeAgentManifestPath(names: string[]): string | null {
   const matches = names.filter((n) =>
     n.endsWith(`${QE_AGENT_DIR_MARKER}${MANIFEST_FILENAME}`),
   );
-  matches.sort();
-  return matches[0] ?? null;
+  const sorted = matches.toSorted();
+  return sorted.length > 0 ? sorted[0] : null;
 }
 
 /**
@@ -66,10 +66,14 @@ export function parseQeAgentResult(json: unknown): QeAgentResultFields {
 
   const classification = Array.isArray(obj.classification)
     ? obj.classification.flatMap((c): QeAgentResultFields["classification"] => {
-        if (!c || typeof c !== "object") return [];
+        if (!c || typeof c !== "object") {
+          return [];
+        }
         const e = c as Record<string, unknown>;
         const spec = str(e.spec);
-        if (!spec) return []; // cannot be joined onto a suite
+        if (!spec) {
+          return [];
+        } // cannot be joined onto a suite
         return [
           {
             classification: str(e.classification) ?? "unknown",
@@ -84,10 +88,14 @@ export function parseQeAgentResult(json: unknown): QeAgentResultFields {
 
   const targets = Array.isArray(obj.targets)
     ? obj.targets.flatMap((t): QeAgentResultFields["targets"] => {
-        if (!t || typeof t !== "object") return [];
+        if (!t || typeof t !== "object") {
+          return [];
+        }
         const e = t as Record<string, unknown>;
         const spec = str(e.spec);
-        if (!spec) return [];
+        if (!spec) {
+          return [];
+        }
         return [
           { name: str(e.name) ?? "(unnamed)", project: str(e.project), spec },
         ];
@@ -125,10 +133,14 @@ export async function fetchQeAgentArtifacts(
   listingNames: string[],
 ): Promise<QeAgentRunArtifacts | null> {
   const manifestPath = findQeAgentManifestPath(listingNames);
-  if (!manifestPath) return null;
+  if (!manifestPath) {
+    return null;
+  }
 
   const manifestText = await gcsGetText(manifestPath);
-  if (manifestText == null) return null;
+  if (manifestText === null) {
+    return null;
+  }
 
   let json: unknown;
   try {
@@ -136,6 +148,7 @@ export async function fetchQeAgentArtifacts(
   } catch (err) {
     throw new Error(
       `Invalid QE-agent manifest JSON at ${manifestPath}: ${err instanceof Error ? err.message : String(err)}`,
+      { cause: err },
     );
   }
 

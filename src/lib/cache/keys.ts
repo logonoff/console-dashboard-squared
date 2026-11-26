@@ -13,10 +13,10 @@ export type TtlMs = number | "immutable";
 export const keys = {
   catalog: (repoSlug: string) => `catalog:v1:${repoSlug}`,
   jobLastRun: (jobName: string) => `joblastrun:v1:${jobName}`,
-  runs: (jobName: string, days: number, hourBucket: number) =>
-    `runs:v1:${jobName}:${days}:${hourBucket}`,
-  graphRuns: (jobName: string, days: number, hourBucket: number) =>
-    `graphruns:v1:${jobName}:${days}:${hourBucket}`,
+  runs: (jobName: string, days: number, bucket: number) =>
+    `runs:v1:${jobName}:${days}:${bucket}`,
+  graphRuns: (jobName: string, days: number, bucket: number) =>
+    `graphruns:v1:${jobName}:${days}:${bucket}`,
   junitPaths: (buildId: string) => `junitpaths:v1:${buildId}`,
   // v2: adds qeAgent artifacts to the cached RunResult — v1 entries lack them
   runResult: (buildId: string) => `runresult:v2:${buildId}`,

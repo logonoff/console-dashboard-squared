@@ -1,15 +1,168 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript", "react", "nextjs", "jsx-a11y", "vitest", "import"],
+  // Native plugins whose rules are enabled below. The `jest`, `node`, `promise`,
+  // and `jsdoc` plugins were considered and dropped: tests use vitest, env vars
+  // and sync FS are server-side by design, then-chains are deliberate, and
+  // mandatory JSDoc contradicts this repo's minimal-comment policy.
+  "plugins": [
+    "typescript",
+    "react",
+    "react-perf",
+    "jsx-a11y",
+    "unicorn",
+    "import",
+    "oxc",
+    "nextjs",
+    "vitest"
+  ],
+  // Instead of listing every rule individually, enable all stable oxlint rule
+  // categories for the plugins above. Individual exceptions are declared in
+  // `rules`.
   "categories": {
-    "correctness": "error"
+    "correctness": "error",
+    "suspicious": "error",
+    "pedantic": "error",
+    "perf": "error",
+    "style": "error",
+    "restriction": "error"
+  },
+  // `typeAware` runs type-aware typescript/* rules via tsrs. `maxWarnings`
+  // mirrors `eslint --max-warnings 0`; unused suppression comments are errors.
+  "options": {
+    "typeAware": true,
+    "maxWarnings": 0,
+    "reportUnusedDisableDirectives": "error"
   },
   "env": {
     "browser": true,
     "node": true
   },
   "ignorePatterns": [".next", "dist", "build", "coverage", ".cache"],
+  "rules": {
+    // Nursery rules (not covered by categories) worth enabling explicitly:
+    "typescript/no-unnecessary-condition": "error",
+    "typescript/prefer-optional-chain": "error",
+    "typescript/prefer-nullish-coalescing": "error",
+    "typescript/no-misused-spread": "error",
+    "typescript/no-unnecessary-type-parameters": "error",
+    "typescript/use-unknown-in-catch-callback-variable": "error",
+    "react/exhaustive-effect-dependencies": "error",
+    "import/named": "error",
+    "import/export": "error",
+    "react/require-render-return": "error",
+    // strictTypeChecked rule options (categories enable the rules, but these
+    // stricter options match the codebase's existing conventions):
+    "typescript/ban-ts-comment": ["error", { "minimumDescriptionLength": 10 }],
+    "typescript/return-await": ["error", "error-handling-correctness-only"],
+    // Project style conventions:
+    "react/jsx-filename-extension": [
+      "error",
+      { "extensions": [".tsx", ".jsx"], "allow": "as-needed" }
+    ],
+    "unicorn/filename-case": [
+      "error",
+      { "cases": { "camelCase": true, "pascalCase": true } }
+    ],
+    // Property-style function types are the dominant style and get strict
+    // variance checking under strictFunctionTypes:
+    "typescript/method-signature-style": ["error", "property"],
+    // PatternFly selects/tables use render props (toggle={...}), which is
+    // component creation in props by design:
+    "react/no-unstable-nested-components": ["error", { "allowAsProps": true }],
+    // Next.js requires `export const metadata` alongside page/layout components:
+    "react/only-export-components": ["error", { "allowConstantExport": true }],
+    "unicorn/catch-error-name": ["error", { "name": "err" }],
+    "eslint/no-empty-function": ["error", { "allow": ["arrowFunctions"] }],
+    // `void promise;` statements discard deliberately-unawaited promises
+    // (required by typescript/no-floating-promises):
+    "eslint/no-void": ["error", { "allowAsStatement": true }],
+    // Rules enabled by the categories above that are disabled because they
+    // contradict each other or don't fit this project:
+    "react/react-in-jsx-scope": "off", // Unnecessary with the automatic JSX runtime
+    "react/forbid-component-props": "off", // PatternFly styling relies on className/style props
+    "react/no-multi-comp": "off", // Small helper components are colocated with their views
+    "react/jsx-no-literals": "off", // Would require wrapping all literal JSX text
+    "react/jsx-max-depth": "off", // Nesting limit is too shallow for the heatmap markup
+    "react/todo": "off", // Reports React Compiler internal limitations (try/finally), not actionable issues
+    "react-perf/jsx-no-new-object-as-prop": "off", // React Compiler (reactCompiler: true) memoizes these
+    "react-perf/jsx-no-new-function-as-prop": "off", // React Compiler memoizes these
+    "react-perf/jsx-no-jsx-as-prop": "off", // React Compiler memoizes these
+    "react-perf/jsx-no-new-array-as-prop": "off", // React Compiler memoizes these
+    "import/prefer-default-export": "off", // Contradicts the named-exports convention
+    "import/no-named-export": "off", // Contradicts the named-exports convention
+    "import/no-default-export": "off", // Next.js pages/layouts require default exports
+    "import/group-exports": "off", // Not this project's export style
+    "import/exports-last": "off", // Exports are colocated with their definitions
+    "import/no-relative-parent-imports": "off", // Tests import fixtures via parent paths
+    "import/consistent-type-specifier-style": "off", // Would churn the existing import style
+    "import/no-nodejs-modules": "off", // API routes and lib code are server-side by design
+    "import/max-dependencies": "off", // Module fan-in is a design choice, not an error
+    "import/no-unassigned-import": "off", // PatternFly CSS is imported for side effects
+    "typescript/explicit-function-return-type": "off", // Too strict; requires return types everywhere
+    "typescript/explicit-module-boundary-types": "off", // Too strict; requires annotating exported functions
+    "typescript/explicit-member-accessibility": "off", // Too strict; requires access modifiers everywhere
+    "typescript/parameter-properties": "off", // Not used in this codebase's classes
+    "typescript/prefer-readonly-parameter-types": "off", // Would require Readonly wrappers on most signatures
+    "typescript/strict-boolean-expressions": "off", // Too pedantic for idiomatic truthiness checks
+    "typescript/no-unsafe-type-assertion": "off", // Fires on the junit XML parser's assertions
+    "typescript/promise-function-async": "off", // then-chain arrows returning promises are intentional
+    "eslint/require-await": "off", // Redundant; typescript/require-await covers this better
+    "eslint/sort-imports": "off", // Not this project's import ordering style
+    "eslint/func-style": "off", // Function declarations and const arrows are both used deliberately
+    "unicorn/prefer-global-this": "off", // Browser code uses window
+    "unicorn/no-null": "off", // Domain types use null by design (GCS/junit data model)
+    "unicorn/no-negated-condition": "off", // Negation is often the clearer form
+    "unicorn/no-nested-ternary": "off", // Formatter renders the metric-selection chains readably
+    "eslint/no-negated-condition": "off", // Negation is often the clearer form
+    "eslint/no-nested-ternary": "off", // Formatter renders the metric-selection chains readably
+    "eslint/no-ternary": "off", // Ternaries are often the clearer form
+    "eslint/sort-keys": "off", // Not this project's key ordering style
+    "eslint/id-length": "off", // Short names like r/b/s are conventional in callbacks
+    "eslint/one-var": "off", // Makes the code less readable
+    "eslint/no-magic-numbers": "off", // Bucket thresholds and pixel values are self-explanatory
+    "eslint/no-duplicate-imports": "off", // Redundant with import/no-duplicates
+    "eslint/require-unicode-regexp": "off", // Existing regexes intentionally lack the u flag
+    "eslint/no-undefined": "off", // undefined is passed/compared intentionally (optional params, cache misses)
+    "eslint/new-cap": "off", // Next.js route handlers are named GET/POST and called as functions in tests
+    "eslint/init-declarations": "off", // Declare-then-assign is clearer for try/catch validation
+    "eslint/no-inline-comments": "off", // Inline comments carry point clarifications
+    "eslint/capitalized-comments": "off", // Comment style is lowercase-first throughout
+    "eslint/no-continue": "off", // continue guards in parser loops are clearer than nesting
+    "eslint/no-await-in-loop": "off", // Sequential awaits are deliberate (pagination, bounded pools)
+    "eslint/max-lines": "off", // The junit/GCS parsers are legitimately long
+    "eslint/max-lines-per-function": "off", // Size limits would force artificial decomposition
+    "eslint/max-statements": "off", // Size limits would force artificial decomposition
+    "eslint/max-params": "off", // Data-loading functions take many options by design
+    "eslint/max-depth": "off", // Parser branching is naturally deep
+    "eslint/complexity": "off", // Parser branching is naturally complex
+    "oxc/no-async-await": "off", // async/await is used throughout
+    "oxc/no-optional-chaining": "off", // Optional chaining is used throughout
+    "oxc/no-rest-spread-properties": "off", // Object spread is used throughout
+    "oxc/no-map-spread": "off", // Spread in map callbacks is used deliberately
+    "vitest/no-importing-vitest-globals": "off", // Tests import vitest APIs explicitly
+    "vitest/no-hooks": "off", // beforeEach setup is the established pattern
+    "vitest/require-test-timeout": "off", // vitest's default timeout applies globally
+    "vitest/prefer-expect-assertions": "off", // Too strict for these tests
+    "vitest/prefer-lowercase-title": "off", // Titles are sentence-case with proper nouns
+    "vitest/max-expects": "off", // Assertion-heavy route tests are deliberate
+    "vitest/padding-around-test-blocks": "off", // oxfmt owns test file formatting
+    "vitest/no-conditional-in-test": "off", // Mock implementations dispatch on request arguments by design
+    "vitest/require-top-level-describe": "off", // Top-level beforeEach before a single describe is the established layout
+    "vitest/require-hook": "off", // False-positives on echarts' use() registration (not a test hook)
+    "vitest/prefer-called-once": "off", // Contradicts prefer-called-times; the codebase standardizes on toHaveBeenCalledTimes(1)
+    "vitest/prefer-to-be-truthy": "off", // Contradicts prefer-strict-boolean-matchers; toBe(true) asserts the exact boolean
+    "vitest/prefer-to-be-falsy": "off", // Contradicts prefer-strict-boolean-matchers; toBe(false) asserts the exact boolean
+    "eslint/no-console": "off" // Server-side operational warnings (cache self-disable, dev-version fallback) are logged deliberately
+  },
   "overrides": [
+    {
+      // async signatures conform to the CacheTier interface; the tier is
+      // trivially synchronous inside:
+      "files": ["src/lib/cache/memory.ts"],
+      "rules": {
+        "typescript/require-await": "off"
+      }
+    },
     {
       "files": ["src/**/*.test.ts"],
       "rules": {

@@ -3,7 +3,6 @@ import { aggregate } from "./aggregate";
 import { REPOSITORIES } from "./repository";
 import type {
   Build,
-  BuildId,
   JobRef,
   QeAgentRunArtifacts,
   RunResult,
@@ -29,7 +28,7 @@ function build(
   index: number,
 ): Build {
   return {
-    id: id as BuildId,
+    id,
     jobName: job.name,
     result: "FAILURE",
     startedIso,
@@ -119,7 +118,7 @@ function run(
   qeAgent?: QeAgentRunArtifacts,
 ): RunResult {
   return {
-    buildId: buildId as BuildId,
+    buildId,
     startedIso: "",
     prowResult: "FAILURE",
     status: "analyzed",
@@ -131,8 +130,8 @@ function run(
 
 describe("aggregate QE-agent join", () => {
   it("narrows run qeAgent artifacts onto suites", () => {
-    const b1 = build("2112292663146319872", "2026-10-19T00:00:00Z", 17377, 1);
-    const b2 = build("2111111111111111111", "2026-10-12T00:00:00Z", 17301, 0);
+    const b1 = build("2112292663146319872", "2026-10-19T00:00:00Z", 17_377, 1);
+    const b2 = build("2111111111111111111", "2026-10-12T00:00:00Z", 17_301, 0);
 
     const runs: RunResult[] = [
       run(
@@ -191,7 +190,7 @@ describe("aggregate QE-agent join", () => {
   });
 
   it("marks hasPatch false when the patch is targeted but missing", () => {
-    const b1 = build("2112292663146319872", "2026-10-19T00:00:00Z", 17377, 1);
+    const b1 = build("2112292663146319872", "2026-10-19T00:00:00Z", 17_377, 1);
     const artifacts = qeArtifacts({
       classificationSpecs: [{ spec: SUITE_A, classification: "test_defect" }],
       targetSpecs: [SUITE_A],

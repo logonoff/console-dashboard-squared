@@ -26,6 +26,11 @@ export interface CrpRenderOptions {
   subtitle: string;
 }
 
+/** ECharts types allow an array of axes; our options always carry a single axis object. */
+function singleAxis<T>(axis: T | T[]): T {
+  return Array.isArray(axis) ? axis[0] : axis;
+}
+
 /** Render the shared ECharts options to an SVG string without a browser. */
 export function renderCrpSvg(
   option: EChartsOption,
@@ -56,12 +61,12 @@ export function renderCrpSvg(
       tooltip: { show: false },
       aria: { enabled: false },
       xAxis: {
-        ...option.xAxis,
+        ...singleAxis(option.xAxis),
         nameTextStyle: { color: "#151515" },
         axisLabel: { color: "#151515" },
       },
       yAxis: {
-        ...option.yAxis,
+        ...singleAxis(option.yAxis),
         splitLine: { show: true, lineStyle: { color: "#e0e0e0" } },
       },
     });

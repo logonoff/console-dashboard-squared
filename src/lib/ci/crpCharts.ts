@@ -23,11 +23,14 @@ export function crpChartRows(analysis: CrpTimingAnalysis) {
     .toSorted((a, b) => a.startedMs - b.startedMs)
     .map((build) => {
       const result = byBuild.get(build.id);
-      const latest = result?.attempts.reduce<CrpTimingAttempt | undefined>(
-        (previous, attempt) =>
-          !previous || attempt.retry > previous.retry ? attempt : previous,
-        undefined,
-      );
+      let latest: CrpTimingAttempt | undefined;
+      if (result) {
+        for (const attempt of result.attempts) {
+          if (!latest || attempt.retry > latest.retry) {
+            latest = attempt;
+          }
+        }
+      }
       return { build, result, latest };
     });
 }

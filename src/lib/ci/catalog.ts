@@ -17,8 +17,10 @@ import {
 import type { BranchEntry, JobRef } from "./types";
 
 function parseSemver(branch: string): [number, number] {
-  const m = branch.match(/^release-(\d+)\.(\d+)$/);
-  if (m) return [parseInt(m[1], 10), parseInt(m[2], 10)];
+  const m = /^release-(?<major>\d+)\.(?<minor>\d+)$/.exec(branch);
+  if (m?.groups) {
+    return [Number(m.groups.major), Number(m.groups.minor)];
+  }
   return [Infinity, Infinity]; // "main" sorts last → placed first after reverse
 }
 
@@ -41,9 +43,13 @@ export async function fetchCatalog(repo: Repository): Promise<BranchEntry[]> {
     for (const pfx of page.prefixes) {
       const segment = pfx.replace(/\/$/, "").split("/").pop() ?? "";
       const m = segment.match(branchJobPattern);
-      if (!m) continue;
+      if (!m) {
+        continue;
+      }
       const [, branch, suffix] = m;
-      if (!branchMap.has(branch)) branchMap.set(branch, new Map());
+      if (!branchMap.has(branch)) {
+        branchMap.set(branch, new Map());
+      }
       const jobName = `${jPrefix}${branch}-${suffix}`;
       branchMap.get(branch)?.set(suffix, {
         branch,
@@ -57,9 +63,13 @@ export async function fetchCatalog(repo: Repository): Promise<BranchEntry[]> {
   } while (pageToken);
 
   // Sort branches: main first, then release branches descending by semver
-  const sorted = [...branchMap.entries()].sort(([a], [b]) => {
-    if (a === "main") return -1;
-    if (b === "main") return 1;
+  const sorted = [...branchMap.entries()].toSorted(([a], [b]) => {
+    if (a === "main") {
+      return -1;
+    }
+    if (b === "main") {
+      return 1;
+    }
     const [aMaj, aMin] = parseSemver(a);
     const [bMaj, bMin] = parseSemver(b);
     return bMaj - aMaj || bMin - aMin;

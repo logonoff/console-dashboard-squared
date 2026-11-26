@@ -26,15 +26,21 @@ function useFetch<T>(key: string, url: string): FetchState<T> {
 
   useEffect(() => {
     // Empty key = no fetch (e.g. useJobs with no branch selected).
-    if (!key) return;
+    if (!key) {
+      return () => {};
+    }
     let cancelled = false;
     fetch(url)
       .then((r) => r.json())
       .then((data) => {
-        if (!cancelled) setState({ key, payload: data as T, error: null });
+        if (!cancelled) {
+          setState({ key, payload: data as T, error: null });
+        }
       })
-      .catch((err) => {
-        if (!cancelled) setState({ key, payload: null, error: String(err) });
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setState({ key, payload: null, error: String(err) });
+        }
       });
     return () => {
       cancelled = true;
@@ -73,7 +79,9 @@ export function useJobs(
     key,
     `/api/jobs?branch=${encodeURIComponent(branch ?? "")}&repo=${encodeURIComponent(repo.repo)}`,
   );
-  if (!branch) return { jobs: [], loading: false, error: null };
+  if (!branch) {
+    return { jobs: [], loading: false, error: null };
+  }
   return {
     jobs: state.payload?.jobs ?? [],
     loading: isLoading(state),

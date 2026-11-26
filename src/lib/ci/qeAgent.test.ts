@@ -8,14 +8,14 @@ import {
   parseQeAgentResult,
 } from "./qeAgent";
 
-vi.mock("./gcs", () => ({ gcsGetText: vi.fn<typeof gcsGetText>() }));
+vi.mock(import("./gcs"), () => ({ gcsGetText: vi.fn<typeof gcsGetText>() }));
 
 const manifestJson = readFileSync(
-  path.join(__dirname, "__fixtures__/console-flake-result.json"),
+  path.join(import.meta.dirname, "__fixtures__/console-flake-result.json"),
   "utf8",
 );
 const patchText = readFileSync(
-  path.join(__dirname, "__fixtures__/console-flake-fix.patch"),
+  path.join(import.meta.dirname, "__fixtures__/console-flake-fix.patch"),
   "utf8",
 );
 
@@ -41,7 +41,7 @@ beforeEach(() => {
   vi.resetAllMocks();
 });
 
-describe("findQeAgentManifestPath", () => {
+describe("QE-agent manifest path discovery", () => {
   it("finds the manifest in a run listing", () => {
     expect(findQeAgentManifestPath(fullListing)).toBe(MANIFEST);
   });
@@ -72,18 +72,18 @@ describe("findQeAgentManifestPath", () => {
   });
 });
 
-describe("parseQeAgentResult", () => {
+describe("QE-agent manifest parsing", () => {
   it("parses the real manifest from the live build", () => {
     const parsed = parseQeAgentResult(JSON.parse(manifestJson));
     expect(parsed.classification).toHaveLength(3);
-    expect(parsed.classification[0]).toEqual({
+    expect(parsed.classification[0]).toStrictEqual({
       classification: "test_defect",
       name: "Cluster configuration customization › DC-01-TC01: Disable All services Add page action",
       observedFlaky: true,
       project: "dev-console",
       spec: "dev-console/cluster-customization.spec.ts",
     });
-    expect(parsed.targets).toEqual([
+    expect(parsed.targets).toStrictEqual([
       {
         name: "Cluster configuration customization › DC-01-TC01: Disable All services Add page action",
         project: "dev-console",
@@ -105,8 +105,8 @@ describe("parseQeAgentResult", () => {
 
   it("degrades unknown shapes to empty defaults", () => {
     const parsed = parseQeAgentResult({});
-    expect(parsed.classification).toEqual([]);
-    expect(parsed.targets).toEqual([]);
+    expect(parsed.classification).toStrictEqual([]);
+    expect(parsed.targets).toStrictEqual([]);
     expect(parsed.patchFile).toBeNull();
     expect(parsed.verificationStatus).toBeNull();
     expect(parsed.verifiedRuns).toBeNull();
@@ -124,7 +124,7 @@ describe("parseQeAgentResult", () => {
       ],
       targets: [{ spec: "a.spec.ts" }],
     });
-    expect(parsed.classification).toEqual([
+    expect(parsed.classification).toStrictEqual([
       {
         classification: "test_defect",
         name: "y",
@@ -133,18 +133,25 @@ describe("parseQeAgentResult", () => {
         spec: "a.spec.ts",
       },
     ]);
-    expect(parsed.targets).toEqual([
+    expect(parsed.targets).toStrictEqual([
       { name: "(unnamed)", project: null, spec: "a.spec.ts" },
     ]);
   });
 });
 
-describe("fetchQeAgentArtifacts", () => {
+describe("QE-agent artifact download", () => {
   it("downloads the manifest, patch, and analysis for a run with artifacts", async () => {
+    // oxlint-disable-next-line typescript/require-await -- the mock must return promises to match gcsGetText's type
     vi.mocked(gcsGetText).mockImplementation(async (p: string) => {
-      if (p === MANIFEST) return manifestJson;
-      if (p === PATCH) return patchText;
-      if (p === ANALYSIS) return "# Console e2e failure analysis";
+      if (p === MANIFEST) {
+        return manifestJson;
+      }
+      if (p === PATCH) {
+        return patchText;
+      }
+      if (p === ANALYSIS) {
+        return "# Console e2e failure analysis";
+      }
       return null;
     });
 
@@ -166,7 +173,9 @@ describe("fetchQeAgentArtifacts", () => {
   });
 
   it("returns null without any request when the listing has no manifest", async () => {
-    expect(await fetchQeAgentArtifacts([`${RUN_PREFIX}junit.xml`])).toBeNull();
+    await expect(
+      fetchQeAgentArtifacts([`${RUN_PREFIX}junit.xml`]),
+    ).resolves.toBeNull();
     expect(gcsGetText).not.toHaveBeenCalled();
   });
 
@@ -198,6 +207,6 @@ describe("fetchQeAgentArtifacts", () => {
 
   it("returns null when the manifest download 404s", async () => {
     vi.mocked(gcsGetText).mockResolvedValue(null);
-    expect(await fetchQeAgentArtifacts(fullListing)).toBeNull();
+    await expect(fetchQeAgentArtifacts(fullListing)).resolves.toBeNull();
   });
 });

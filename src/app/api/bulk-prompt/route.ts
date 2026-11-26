@@ -61,10 +61,8 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const jobParam = url.searchParams.get("job");
   const suffixParam = url.searchParams.get("suffix");
-  const days = Math.max(
-    1,
-    Math.min(90, Number(url.searchParams.get("days") ?? "14")),
-  );
+  const daysRaw = Number(url.searchParams.get("days") ?? "14");
+  const days = Math.max(1, Math.min(90, daysRaw));
   const force = url.searchParams.get("force") === "1";
   const options = {
     showLowSample: url.searchParams.get("showLowSample") === "1",
@@ -153,7 +151,9 @@ export async function GET(req: Request) {
   const tasks = allBuilds.map((build) => async (): Promise<RunResult> => {
     if (!force) {
       const cached = await cache.get<RunResult>(keys.runResult(build.id));
-      if (cached) return cached;
+      if (cached) {
+        return cached;
+      }
     }
     const result = await analyzeBuild(build);
     if (result.prowResult !== "PENDING") {

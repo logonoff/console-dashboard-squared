@@ -63,12 +63,16 @@ function TimingChart({
   const [width, setWidth] = useState(0);
   useEffect(() => {
     const element = ref.current;
-    if (!element) return;
-    const observer = new ResizeObserver(([entry]) =>
-      setWidth(Math.round(entry.contentRect.width)),
-    );
+    if (!element) {
+      return () => {};
+    }
+    const observer = new ResizeObserver(([entry]) => {
+      setWidth(Math.round(entry.contentRect.width));
+    });
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+    };
   }, []);
   return (
     // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- ECharts renders the chart into this container; a real <img> would lose interactivity
@@ -111,7 +115,7 @@ export function CrpTimingsView({
             ),
           ),
         ),
-      ].sort((a, b) =>
+      ].toSorted((a, b) =>
         a === "sum" ? -1 : b === "sum" ? 1 : a.localeCompare(b),
       ),
     [analysis.results],
@@ -144,9 +148,11 @@ export function CrpTimingsView({
     metric: activeMetric,
     hideWithoutTimings: hideRunsWithoutTimings ? "1" : "0",
   });
-  for (const job of jobNames) trendParams.append("job", job);
+  for (const job of jobNames) {
+    trendParams.append("job", job);
+  }
   const trendPath =
-    jobNames.length && trendRows.some((row) => row.stats !== null)
+    jobNames.length > 0 && trendRows.some((row) => row.stats !== null)
       ? `/api/crp-timings/graph?${trendParams}`
       : null;
   const pr =
@@ -213,7 +219,9 @@ export function CrpTimingsView({
               id="crp-timing-metric"
               aria-label="CRP timing"
               value={activeMetric}
-              onChange={(_event, value) => setMetric(value)}
+              onChange={(_event, value) => {
+                setMetric(value);
+              }}
             >
               {metricNames.map((name) => (
                 <FormSelectOption
@@ -245,9 +253,9 @@ export function CrpTimingsView({
                 label="Hide runs without timings"
                 description="Only show runs with measurements for the selected timing."
                 isChecked={hideRunsWithoutTimings}
-                onChange={(_event, checked) =>
-                  setHideRunsWithoutTimings(checked)
-                }
+                onChange={(_event, checked) => {
+                  setHideRunsWithoutTimings(checked);
+                }}
               />
               <p>
                 Showing {trendRows.length} of {rows.length} runs.
@@ -304,9 +312,9 @@ export function CrpTimingsView({
                     id="crp-attempt"
                     aria-label="CRP attempt"
                     value={attempt?.retry}
-                    onChange={(_event, value) =>
-                      setSelectedRetry(Number(value))
-                    }
+                    onChange={(_event, value) => {
+                      setSelectedRetry(Number(value));
+                    }}
                   >
                     {selected?.result?.attempts.map((entry) => (
                       <FormSelectOption

@@ -1,3 +1,4 @@
+import { signalAborted } from "@/lib/abort";
 import { hasCrpTimingData } from "./crpTimings";
 import type { Build, CrpTimingResult } from "./types";
 
@@ -11,7 +12,9 @@ export async function checkCrpTimingAvailability(
     .filter((build) => build.result === "SUCCESS" || build.result === "FAILURE")
     .toSorted((a, b) => b.startedMs - a.startedMs);
   for (let i = 0; i < completed.length; i += 8) {
-    if (signal.aborted) return false;
+    if (signalAborted(signal)) {
+      return false;
+    }
     const byJob = new Map<string, Build[]>();
     for (const build of completed.slice(i, i + 8)) {
       const group = byJob.get(build.jobName) ?? [];
@@ -31,15 +34,19 @@ export async function checkCrpTimingAvailability(
             force,
           }),
         });
-        if (!response.ok)
+        if (!response.ok) {
           throw new Error(`CRP timings: HTTP ${response.status}`);
-        const data: { results: CrpTimingResult[] } = await response.json();
+        }
+        const data = (await response.json()) as { results: CrpTimingResult[] };
         return hasCrpTimingData(data.results);
       }),
     );
-    if (signal.aborted) return false;
-    if (batches.some((batch) => batch.status === "fulfilled" && batch.value))
+    if (signalAborted(signal)) {
+      return false;
+    }
+    if (batches.some((batch) => batch.status === "fulfilled" && batch.value)) {
       return true;
+    }
   }
   return false;
 }

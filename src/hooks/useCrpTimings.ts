@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { signalAborted } from "@/lib/abort";
 import type { Build, CrpTimingAnalysis, CrpTimingResult } from "@/lib/ci/types";
 
 export function useCrpTimings() {
@@ -51,7 +52,7 @@ export function useCrpTimings() {
       await Promise.all(
         Array.from({ length: Math.min(4, batches.length) }, async () => {
           while (next < batches.length && !controller.signal.aborted) {
-            const batch = batches[next++];
+            const batch = batches[(next += 1)];
             const response = await fetch("/api/crp-timings", {
               method: "POST",
               signal: controller.signal,
@@ -62,32 +63,40 @@ export function useCrpTimings() {
                 force,
               }),
             });
-            const data: { results?: CrpTimingResult[]; error?: string } =
-              await response.json();
+            const data = (await response.json()) as {
+              results?: CrpTimingResult[];
+              error?: string;
+            };
             if (!response.ok || !data.results) {
               throw new Error(
                 data.error ?? `CRP timings: HTTP ${response.status}`,
               );
             }
-            if (controller.signal.aborted) return;
+            if (signalAborted(controller.signal)) {
+              return;
+            }
             results.push(...data.results);
             done += batch.builds.length;
             setProgress({ done, total: builds.length });
           }
         }),
       );
-      if (!controller.signal.aborted) {
+      if (!signalAborted(controller.signal)) {
         const completed = { builds, results };
         setAnalysis(completed);
         return completed;
       }
+      return null;
     } catch (err) {
-      if (!controller.signal.aborted) {
+      if (!signalAborted(controller.signal)) {
         setError(err instanceof Error ? err.message : String(err));
         controller.abort();
       }
+      return null;
     } finally {
-      if (controllerRef.current === controller) setLoading(false);
+      if (controllerRef.current === controller) {
+        setLoading(false);
+      }
     }
   }, []);
 

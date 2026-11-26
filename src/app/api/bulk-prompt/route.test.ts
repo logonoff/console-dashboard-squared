@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Cache } from "@/lib/cache";
 import { aggregate } from "@/lib/ci/aggregate";
 import { analyzeBuild } from "@/lib/ci/analyze";
 import { fetchCatalog } from "@/lib/ci/catalog";
@@ -22,23 +23,25 @@ const cache = vi.hoisted(() => ({
       (key: unknown, ttl: unknown, load: () => unknown) => Promise<unknown>
     >(),
 }));
-vi.mock("@/lib/cache", () => ({ getCache: () => cache }));
-vi.mock("@/lib/ci/catalog", () => ({
+vi.mock(import("@/lib/cache"), () => ({
+  getCache: () => cache as unknown as Cache,
+}));
+vi.mock(import("@/lib/ci/catalog"), () => ({
   fetchCatalog: vi.fn<typeof fetchCatalog>(),
 }));
-vi.mock("@/lib/ci/prow", () => ({
+vi.mock(import("@/lib/ci/prow"), () => ({
   fetchBuildsInWindow: vi.fn<typeof fetchBuildsInWindow>(),
 }));
-vi.mock("@/lib/ci/analyze", () => ({
+vi.mock(import("@/lib/ci/analyze"), () => ({
   analyzeBuild: vi.fn<typeof analyzeBuild>(),
 }));
-vi.mock("@/lib/ci/aggregate", () => ({
+vi.mock(import("@/lib/ci/aggregate"), () => ({
   aggregate: vi.fn<typeof aggregate>(),
 }));
-vi.mock("@/lib/ci/devVersion", () => ({
+vi.mock(import("@/lib/ci/devVersion"), () => ({
   resolveDevVersion: vi.fn<typeof resolveDevVersion>(),
 }));
-vi.mock("@/lib/jira/bulkPrompt", () => ({
+vi.mock(import("@/lib/jira/bulkPrompt"), () => ({
   generateBulkTriagePrompt: vi.fn<typeof generateBulkTriagePrompt>(),
 }));
 
@@ -49,10 +52,10 @@ const build: Build = {
   jobName: job,
   result: "FAILURE",
   startedIso: "2026-10-13T13:45:40.000Z",
-  startedMs: 1791899140000,
+  startedMs: 1_791_899_140_000,
   durationMs: 1,
   objectPrefix: `pr-logs/pull/openshift_console/17379/${job}/${buildId}/`,
-  prNumber: 17379,
+  prNumber: 17_379,
   prTitle: null,
   prAuthor: null,
   baseRef: "main",
@@ -97,9 +100,9 @@ const BASE_QUERY = `repo=openshift%2Fconsole&job=${job}&days=7`;
 
 beforeEach(() => {
   vi.resetAllMocks();
-  cache.get.mockResolvedValue(undefined);
   cache.getOrLoad.mockImplementation(
-    async (_key: unknown, _ttl: unknown, load: () => unknown) => load(),
+    (_key: unknown, _ttl: unknown, load: () => unknown) =>
+      Promise.resolve(load()),
   );
   vi.mocked(fetchCatalog).mockResolvedValue([
     {
@@ -154,7 +157,7 @@ describe("bulk-prompt API filter params", () => {
   it("returns the generated prompt as markdown with a matching filename", async () => {
     const res = await GET(request(BASE_QUERY));
 
-    expect(await res.text()).toBe("# triage prompt");
+    await expect(res.text()).resolves.toBe("# triage prompt");
     expect(res.headers.get("Content-Type")).toBe(
       "text/markdown; charset=utf-8",
     );

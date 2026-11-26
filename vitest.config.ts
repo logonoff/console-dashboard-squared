@@ -7,7 +7,7 @@ export default defineConfig({
     globals: false,
     include: ["src/**/*.test.ts"],
     alias: {
-      "@": path.resolve(__dirname, "src"),
+      "@": path.resolve(import.meta.dirname, "src"),
     },
   },
 });

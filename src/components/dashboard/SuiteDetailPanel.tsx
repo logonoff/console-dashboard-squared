@@ -48,8 +48,12 @@ function rateLabel(rate: number, k: number, n: number): string {
 function classificationColor(
   classification: string,
 ): "blue" | "orange" | "grey" {
-  if (classification === "test_defect") return "blue";
-  if (classification === "product_defect") return "orange";
+  if (classification === "test_defect") {
+    return "blue";
+  }
+  if (classification === "product_defect") {
+    return "orange";
+  }
   return "grey";
 }
 
@@ -63,8 +67,10 @@ function VerificationLabel({ run }: { run: QeAgentSuiteRun }) {
         ? ("orange" as const)
         : ("grey" as const);
   const detail: string[] = [];
-  if (run.reason) detail.push(`reason: ${run.reason}`);
-  if (run.verifiedRuns != null && run.verifiedRuns > 0) {
+  if (run.reason) {
+    detail.push(`reason: ${run.reason}`);
+  }
+  if (run.verifiedRuns !== null && run.verifiedRuns > 0) {
     detail.push(
       `${run.verifiedRuns} verified run${run.verifiedRuns !== 1 ? "s" : ""}`,
     );
@@ -120,8 +126,8 @@ function QeAgentRunRow({
         >
           {run.buildId}
         </Button>{" "}
-        {run.startedIso?.slice(0, 10) ?? ""}
-        {run.prNumber != null && (
+        {run.startedIso.slice(0, 10)}
+        {run.prNumber !== null && (
           <>
             {" — PR "}
             <Button
@@ -331,7 +337,9 @@ export function SuiteDetailPanel({
           <FlexItem>
             <Tabs
               activeKey={activeTab}
-              onSelect={(_e, k) => setActiveTab(Number(k))}
+              onSelect={(_e, k) => {
+                setActiveTab(Number(k));
+              }}
               aria-label="Suite details"
             >
               <Tab
@@ -361,7 +369,7 @@ export function SuiteDetailPanel({
                           >
                             {bid}
                           </Button>{" "}
-                          {build?.startedIso?.slice(0, 10) ?? ""}
+                          {build?.startedIso.slice(0, 10) ?? ""}
                           {build?.prNumber && (
                             <>
                               {" — PR "}

@@ -12,7 +12,7 @@ const build = (suffix = "e2e-gcp-console", index = 0): Build => ({
   startedIso: "2026-10-13T15:00:00Z",
   startedMs: index,
   durationMs: 1,
-  prNumber: 17379,
+  prNumber: 17_379,
   prTitle: null,
   prAuthor: null,
   baseRef: "main",
@@ -39,9 +39,7 @@ const absent: CrpTimingResult = {
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
   fetchMock.mockReset();
-  fetchMock.mockImplementation(async () =>
-    Response.json({ results: [absent] }),
-  );
+  fetchMock.mockResolvedValue(Response.json({ results: [absent] }));
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -49,21 +47,18 @@ describe("CRP timing availability", () => {
   it.each(["frontend", "analyze"])(
     "keeps %s hidden when its runs have no timing data",
     async (job) => {
-      expect(await checkCrpTimingAvailability([build(job)], signal())).toBe(
-        false,
-      );
-      expect(fetchMock).toHaveBeenCalledOnce();
+      await expect(
+        checkCrpTimingAvailability([build(job)], signal()),
+      ).resolves.toBe(false);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
     },
   );
 
   it("uses recorded data rather than job names to establish availability", async () => {
     fetchMock.mockResolvedValue(Response.json({ results: [timings] }));
-    expect(
-      await checkCrpTimingAvailability(
-        [build("renamed-playwright-job")],
-        signal(),
-      ),
-    ).toBe(true);
+    await expect(
+      checkCrpTimingAvailability([build("renamed-playwright-job")], signal()),
+    ).resolves.toBe(true);
     expect(hasCrpTimingData([timings])).toBe(true);
     expect(
       hasCrpTimingData([
@@ -76,29 +71,33 @@ describe("CRP timing availability", () => {
   });
 
   it("does not probe pending, aborted, or errored runs", async () => {
-    expect(
-      await checkCrpTimingAvailability(
+    await expect(
+      checkCrpTimingAvailability(
         ["PENDING", "ABORTED", "ERROR"].map((result) => ({
           ...build(),
           result: result as Build["result"],
         })),
         signal(),
       ),
-    ).toBe(false);
+    ).resolves.toBe(false);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("checks newest runs first and stops after a batch confirms data", async () => {
     fetchMock.mockResolvedValue(Response.json({ results: [timings] }));
-    expect(
-      await checkCrpTimingAvailability(
+    await expect(
+      checkCrpTimingAvailability(
         Array.from({ length: 20 }, (_, i) => build(undefined, i)),
         signal(),
         true,
       ),
-    ).toBe(true);
-    expect(fetchMock).toHaveBeenCalledOnce();
-    const request = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    ).resolves.toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const body = fetchMock.mock.calls[0][1]?.body;
+    const request = JSON.parse(typeof body === "string" ? body : "{}") as {
+      builds: { startedMs: number }[];
+      force?: boolean;
+    };
     expect(request.builds).toHaveLength(8);
     expect(request.builds[0].startedMs).toBe(19);
     expect(request.force).toBe(true);
@@ -108,12 +107,12 @@ describe("CRP timing availability", () => {
     fetchMock
       .mockResolvedValueOnce(Response.json({ results: [absent] }))
       .mockResolvedValueOnce(Response.json({ results: [timings] }));
-    expect(
-      await checkCrpTimingAvailability(
+    await expect(
+      checkCrpTimingAvailability(
         Array.from({ length: 9 }, (_, i) => build(undefined, i)),
         signal(),
       ),
-    ).toBe(true);
+    ).resolves.toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
@@ -123,8 +122,8 @@ describe("CRP timing availability", () => {
         Response.json({ error: "unavailable" }, { status: 502 }),
       )
       .mockResolvedValueOnce(Response.json({ results: [timings] }));
-    expect(
-      await checkCrpTimingAvailability(
+    await expect(
+      checkCrpTimingAvailability(
         [
           build(),
           {
@@ -134,25 +133,29 @@ describe("CRP timing availability", () => {
         ],
         signal(),
       ),
-    ).toBe(true);
-    const jobs = fetchMock.mock.calls.map(
-      ([, request]) => JSON.parse(String(request?.body)).job,
-    );
+    ).resolves.toBe(true);
+    const jobs = fetchMock.mock.calls.map(([, init]) => {
+      const body = init?.body;
+      const parsed = JSON.parse(typeof body === "string" ? body : "{}") as {
+        job: string;
+      };
+      return parsed.job;
+    });
     expect(new Set(jobs).size).toBe(2);
   });
 
   it("does not treat aborted responses as evidence of available data", async () => {
     const controller = new AbortController();
-    fetchMock.mockImplementation(async () => {
+    fetchMock.mockImplementation(() => {
       controller.abort();
-      return Response.json({ results: [timings] });
+      return Promise.resolve(Response.json({ results: [timings] }));
     });
-    expect(
-      await checkCrpTimingAvailability(
+    await expect(
+      checkCrpTimingAvailability(
         Array.from({ length: 20 }, (_, i) => build(undefined, i)),
         controller.signal,
       ),
-    ).toBe(false);
-    expect(fetchMock).toHaveBeenCalledOnce();
+    ).resolves.toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
