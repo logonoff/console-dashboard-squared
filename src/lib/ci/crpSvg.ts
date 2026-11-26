@@ -8,7 +8,6 @@ import {
 } from "echarts/components";
 import { init, use as registerCharts } from "echarts/core";
 import { SVGRenderer } from "echarts/renderers";
-import sharp from "sharp";
 
 registerCharts([
   LineChart,
@@ -19,16 +18,19 @@ registerCharts([
   SVGRenderer,
 ]);
 
-/** Render the shared ECharts options to SVG, then rasterize without a browser. */
-export async function renderCrpPng(
+/** Shared options for exported (non-interactive) chart renders. */
+export interface CrpRenderOptions {
+  width: number;
+  height: number;
+  title: string;
+  subtitle: string;
+}
+
+/** Render the shared ECharts options to an SVG string without a browser. */
+export function renderCrpSvg(
   option: EChartsOption,
-  opts: {
-    width: number;
-    height: number;
-    title: string;
-    subtitle: string;
-  },
-): Promise<Uint8Array<ArrayBuffer>> {
+  opts: CrpRenderOptions,
+): string {
   const chart = init(null, null, {
     renderer: "svg",
     ssr: true,
@@ -63,10 +65,7 @@ export async function renderCrpPng(
         splitLine: { show: true, lineStyle: { color: "#e0e0e0" } },
       },
     });
-    const svg = chart.renderToSVGString();
-    const png = await sharp(Buffer.from(svg)).png().toBuffer();
-    // Return an owned ArrayBuffer for the web Response API (no SharedArrayBuffer).
-    return new Uint8Array(png);
+    return chart.renderToSVGString();
   } finally {
     chart.dispose();
   }

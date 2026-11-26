@@ -10,8 +10,8 @@ import {
   crpTrendRows,
   timingAttemptLabel,
 } from "@/lib/ci/crpCharts";
-import { renderCrpPng } from "@/lib/ci/crpPng";
 import { loadCrpTimings } from "@/lib/ci/crpService";
+import { renderCrpSvg } from "@/lib/ci/crpSvg";
 import { summarizeTiming } from "@/lib/ci/crpTimings";
 import { gcsGetText } from "@/lib/ci/gcs";
 import { fetchBuildsInWindow } from "@/lib/ci/prow";
@@ -254,16 +254,16 @@ export async function GET(req: Request) {
         ? `${trendRows.length} runs · ${days} days requested · UTC`
         : `Build ${selected?.build.id} · ${timingAttemptLabel(attempt?.retry ?? 0)}`) +
       (historyTruncated ? " · History truncated" : "");
-    const png = await renderCrpPng(option, {
+    const svg = renderCrpSvg(option, {
       width,
       height,
       title,
       subtitle: `${metric}\n${jobs.length === 1 ? job : `${jobs.length} Console jobs`}\n${context}`,
     });
-    return new Response(png, {
+    return new Response(svg, {
       headers: {
-        "Content-Type": "image/png",
-        "Content-Disposition": `inline; filename="crp-timings-${view}.png"`,
+        "Content-Type": "image/svg+xml; charset=utf-8",
+        "Content-Disposition": `inline; filename="crp-timings-${view}.svg"`,
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
         "X-CI-History-Truncated": String(historyTruncated),

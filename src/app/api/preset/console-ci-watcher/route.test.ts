@@ -2,23 +2,23 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GET } from "./route";
 
 const { bulkPromptGET } = vi.hoisted(() => ({ bulkPromptGET: vi.fn() }));
+const { crpGraphGET } = vi.hoisted(() => ({ crpGraphGET: vi.fn() }));
 vi.mock("@/app/api/bulk-prompt/route", () => ({ GET: bulkPromptGET }));
+vi.mock("@/app/api/crp-timings/graph/route", () => ({ GET: crpGraphGET }));
 
 const PROMPT = `# OCPBUGS bulk triage — openshift/console CI watcher
 
 Original prompt body.
 `;
 
-const IMAGE_PATH =
-  "/api/crp-timings/graph?view=trend&days=7&metric=sum&hideWithoutTimings=1&job=pull-ci-openshift-console-main-e2e-gcp-console";
+const SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="600"><path d="M0 0"/></svg>';
 
-function presetRequest(headers: Record<string, string> = {}): Request {
-  return new Request("http://localhost:3000/api/preset/console-ci-watcher", {
-    headers,
-  });
+function presetRequest(): Request {
+  return new Request("http://localhost:3000/api/preset/console-ci-watcher");
 }
 
-function okResponse(): Response {
+function okPromptResponse(): Response {
   return new Response(PROMPT, {
     headers: {
       "Content-Type": "text/markdown; charset=utf-8",
@@ -28,9 +28,17 @@ function okResponse(): Response {
   });
 }
 
+function svgResponse(): Response {
+  return new Response(SVG, {
+    headers: { "Content-Type": "image/svg+xml; charset=utf-8" },
+  });
+}
+
 beforeEach(() => {
   bulkPromptGET.mockReset();
-  bulkPromptGET.mockResolvedValue(okResponse());
+  bulkPromptGET.mockResolvedValue(okPromptResponse());
+  crpGraphGET.mockReset();
+  crpGraphGET.mockResolvedValue(svgResponse());
 });
 
 describe("console-ci-watcher preset", () => {
@@ -45,46 +53,49 @@ describe("console-ci-watcher preset", () => {
     expect(forwardedUrl.searchParams.get("suffix")).toBe("e2e-gcp-console");
   });
 
-  it("appends an image-embed instruction using the Host header origin", async () => {
-    const res = await GET(presetRequest({ Host: "ci.example.com" }));
+  it("fetches the trend chart from the graph route", async () => {
+    await GET(presetRequest());
+    expect(crpGraphGET).toHaveBeenCalledTimes(1);
+    const graphReq = crpGraphGET.mock.calls[0][0] as Request;
+    const graphUrl = new URL(graphReq.url);
+    expect(graphUrl.pathname).toBe("/api/crp-timings/graph");
+    expect(graphUrl.searchParams.get("view")).toBe("trend");
+    expect(graphUrl.searchParams.get("days")).toBe("7");
+    expect(graphUrl.searchParams.get("metric")).toBe("sum");
+    expect(graphUrl.searchParams.get("hideWithoutTimings")).toBe("1");
+    expect(graphUrl.searchParams.get("job")).toBe(
+      "pull-ci-openshift-console-main-e2e-gcp-console",
+    );
+  });
+
+  it("inlines the SVG fragment with embed instructions", async () => {
+    const res = await GET(presetRequest());
     expect(res.status).toBe(200);
     const text = await res.text();
     expect(text.startsWith(PROMPT)).toBe(true);
-    expect(text).toContain("![CRP timing trend");
-    expect(text).toContain(`https://ci.example.com${IMAGE_PATH}`);
+    expect(text).toContain("## CRP timing trend chart");
+    expect(text).toContain("embed this SVG fragment");
+    expect(text).toContain(`\`\`\`svg\n${SVG}\n\`\`\``);
+    expect(text).not.toContain("![");
   });
 
-  it("prefers x-forwarded-host and x-forwarded-proto over Host", async () => {
-    const res = await GET(
-      presetRequest({
-        Host: "internal:3000",
-        "x-forwarded-host": "public.example.org, proxy.example.org",
-        "x-forwarded-proto": "https",
-      }),
+  it("omits the chart section when the graph route fails", async () => {
+    crpGraphGET.mockResolvedValue(
+      Response.json({ error: "No timings found" }, { status: 404 }),
     );
-    const text = await res.text();
-    expect(text).toContain(`https://public.example.org${IMAGE_PATH}`);
+    const res = await GET(presetRequest());
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe(PROMPT);
   });
 
-  it("uses the first value of a chained x-forwarded-proto list", async () => {
-    const res = await GET(
-      presetRequest({
-        Host: "ci.example.com",
-        "x-forwarded-proto": "http, https",
-      }),
-    );
-    const text = await res.text();
-    expect(text).toContain(`http://ci.example.com${IMAGE_PATH}`);
-  });
-
-  it("defaults local hosts to http when no proxy scheme header is present", async () => {
-    const res = await GET(presetRequest({ Host: "localhost:3000" }));
-    const text = await res.text();
-    expect(text).toContain(`http://localhost:3000${IMAGE_PATH}`);
+  it("omits the chart section when the graph returns non-SVG", async () => {
+    crpGraphGET.mockResolvedValue(okPromptResponse());
+    const res = await GET(presetRequest());
+    expect(await res.text()).toBe(PROMPT);
   });
 
   it("keeps the markdown response headers", async () => {
-    const res = await GET(presetRequest({ Host: "ci.example.com" }));
+    const res = await GET(presetRequest());
     expect(res.headers.get("Content-Type")).toBe(
       "text/markdown; charset=utf-8",
     );
@@ -100,9 +111,9 @@ describe("console-ci-watcher preset", () => {
         { status: 404 },
       ),
     );
-    const res = await GET(presetRequest({ Host: "ci.example.com" }));
+    const res = await GET(presetRequest());
     expect(res.status).toBe(404);
     const text = await res.text();
-    expect(text).not.toContain("CRP timing trend image");
+    expect(text).not.toContain("CRP timing trend chart");
   });
 });

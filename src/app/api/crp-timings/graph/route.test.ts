@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import sharp from "sharp";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchCatalog } from "@/lib/ci/catalog";
 import { fetchCrpTimings } from "@/lib/ci/crp";
@@ -100,25 +99,24 @@ beforeEach(() => {
 });
 
 describe("CRP graph PNG API", () => {
-  it("renders a real PNG with the requested dimensions and graph pixels", async () => {
+  it("renders a real SVG with the requested dimensions and chart content", async () => {
     const response = await GET(
       request({ width: "800", height: "400", hideWithoutTimings: "1" }),
     );
     expect(response.status).toBe(200);
-    expect(response.headers.get("Content-Type")).toBe("image/png");
+    expect(response.headers.get("Content-Type")).toBe(
+      "image/svg+xml; charset=utf-8",
+    );
     expect(response.headers.get("X-CI-History-Truncated")).toBe("false");
     expect(response.headers.get("Content-Disposition")).toContain(
-      "crp-timings-trend.png",
+      "crp-timings-trend.svg",
     );
-    const png = Buffer.from(await response.arrayBuffer());
-    expect(png.subarray(0, 8)).toEqual(
-      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    );
-    const metadata = await sharp(png).metadata();
-    expect(metadata.width).toBe(800);
-    expect(metadata.height).toBe(400);
-    const statistics = await sharp(png).stats();
-    expect(statistics.channels[0].stdev).toBeGreaterThan(5);
+    const svg = await response.text();
+    expect(svg.startsWith("<svg")).toBe(true);
+    expect(svg).toContain('width="800"');
+    expect(svg).toContain('height="400"');
+    expect(svg).toContain("<path");
+    expect(svg).toContain("CRP-blame");
   });
 
   it("renders a specific build and retry from GCS without requiring Prow history", async () => {
@@ -138,7 +136,7 @@ describe("CRP graph PNG API", () => {
       }),
     );
     expect(response.headers.get("Content-Disposition")).toContain(
-      "crp-timings-loads.png",
+      "crp-timings-loads.svg",
     );
   });
 
@@ -206,7 +204,9 @@ describe("CRP graph PNG API", () => {
     url.searchParams.append("job", releaseJob);
     const response = await GET(new Request(url));
     expect(response.status).toBe(200);
-    expect(response.headers.get("Content-Type")).toBe("image/png");
+    expect(response.headers.get("Content-Type")).toBe(
+      "image/svg+xml; charset=utf-8",
+    );
     expect(response.headers.get("X-CI-Runs-Analyzed")).toBe("2");
     expect(fetchBuildsInWindow).toHaveBeenCalledTimes(2);
     expect(fetchCrpTimings).toHaveBeenCalledWith(
@@ -231,7 +231,7 @@ describe("CRP graph PNG API", () => {
     expect(fetchCatalog).not.toHaveBeenCalled();
   });
 
-  it("renders a PNG and labels truncation when the larger page cap is reached", async () => {
+  it("renders an SVG and labels truncation when the larger page cap is reached", async () => {
     vi.mocked(fetchBuildsInWindow).mockResolvedValue({
       builds: [build],
       pagesFetched: 8,
@@ -239,7 +239,9 @@ describe("CRP graph PNG API", () => {
     });
     const response = await GET(request());
     expect(response.status).toBe(200);
-    expect(response.headers.get("Content-Type")).toBe("image/png");
+    expect(response.headers.get("Content-Type")).toBe(
+      "image/svg+xml; charset=utf-8",
+    );
     expect(response.headers.get("X-CI-History-Truncated")).toBe("true");
     expect(fetchBuildsInWindow).toHaveBeenCalledWith(
       expect.objectContaining({ maxPages: 32 }),

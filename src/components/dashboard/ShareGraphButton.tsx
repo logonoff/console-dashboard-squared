@@ -37,7 +37,7 @@ export function ShareGraphButton({
         size="sm"
         icon={<RhUiShareIcon />}
         aria-label={label}
-        title="Copy the PNG API URL"
+        title="Copy the SVG API URL"
         isDisabled={!path}
         onClick={copyUrl}
       >

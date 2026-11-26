@@ -58,10 +58,10 @@ src/
       runs/route.ts      GET ?job=&days= → { builds: Build[] }
       analyze/route.ts   POST { job, buildIds[≤8], force? } → { results: RunResult[] }
       crp-timings/route.ts POST Console builds[≤8] → retry-aware CRP timing results
-      crp-timings/graph/route.ts GET Console timing graph → image/png
+      crp-timings/graph/route.ts GET Console timing graph → image/svg+xml
       dev-version/route.ts  GET → DevVersionResult
       bulk-prompt/route.ts  GET ?repo=&job=|suffix=&days=&force= → markdown LLM triage prompt; showLowSample/showCiSteps/qeFixesOnly mirror the ControlBar filter switches (defaults: low-sample & healthy and ci-operator suites hidden)
-      preset/console-ci-watcher/route.ts GET → bulk-prompt preset (console, 7d, e2e-gcp-console suffix) + CRP trend image embed instruction
+      preset/console-ci-watcher/route.ts GET → bulk-prompt preset (console, 7d, e2e-gcp-console suffix) + inlined CRP trend SVG fragment with an instruction to embed it
   lib/
     ci/
       types.ts           All domain types (canonical reference)
@@ -75,9 +75,9 @@ src/
       qeAgent.ts         Console QE-agent discovery: manifest parse, patch/analysis download
       crp.ts             Console-only CRP artifact discovery under a fixed test prefix
       crpTimings.ts      CRP timing parsing and per-load statistics (milliseconds)
-      crpCharts.ts       Shared chart data/options for dashboard and PNG export
-      crpPng.ts          ECharts SVG server rendering + sharp PNG conversion
-      crpService.ts      Shared timing fetch/cache policy for JSON and PNG routes
+      crpCharts.ts       Shared chart data/options for dashboard and SVG export
+      crpSvg.ts          ECharts SVG SSR rendering for graph export (no PNG path, no sharp)
+      crpService.ts      Shared timing fetch/cache policy for JSON and SVG routes
       aggregate.ts       RunResult[] → SuiteStat[] + matrix cells + denominators + QE-agent join
       suiteFilters.ts    Shared suite-visibility rules (low-sample & healthy, ci-operator steps, QE fixes) — single source for views and bulk prompt
       links.ts           dptools / spyglass / JQL / GCS object URL builders

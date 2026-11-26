@@ -1,27 +1,23 @@
 import { GET as bulkPromptGET } from "@/app/api/bulk-prompt/route";
+import { GET as crpGraphGET } from "@/app/api/crp-timings/graph/route";
 
 export const maxDuration = 60;
 
-/** CRP timing trend image for the console main e2e job (same 7-day window). */
-const CRP_TREND_IMAGE_PATH =
-  "/api/crp-timings/graph?view=trend&days=7&metric=sum&hideWithoutTimings=1&job=pull-ci-openshift-console-main-e2e-gcp-console";
+/** CRP timing trend chart for the console main e2e job (same 7-day window). */
+const CRP_TREND_QUERY =
+  "view=trend&days=7&metric=sum&hideWithoutTimings=1&job=pull-ci-openshift-console-main-e2e-gcp-console";
 
-const LOCAL_HOST_RE = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
-
-/**
- * Public origin of this deployment, read from the incoming request's HTTP
- * headers: proxy headers (`x-forwarded-host` / `x-forwarded-proto`) win, the
- * plain `Host` header is the fallback, and local hosts default to http.
- */
-function requestOrigin(req: Request): string {
-  const host =
-    req.headers.get("x-forwarded-host")?.split(",")[0]?.trim() ||
-    req.headers.get("host") ||
-    new URL(req.url).host;
-  const proto =
-    req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() ||
-    (LOCAL_HOST_RE.test(host) ? "http" : "https");
-  return `${proto}://${host}`;
+/** Fetch the trend chart SVG to inline in the prompt; null when unavailable. */
+async function fetchTrendSvg(req: Request): Promise<string | null> {
+  try {
+    const url = new URL(`/api/crp-timings/graph?${CRP_TREND_QUERY}`, req.url);
+    const res = await crpGraphGET(new Request(url, req));
+    if (!res.ok) return null;
+    const svg = (await res.text()).trim();
+    return svg.startsWith("<svg") ? svg : null;
+  } catch {
+    return null;
+  }
 }
 
 /** GET /api/preset/console-ci-watcher — Console CI triage for the last 7 days.
@@ -33,27 +29,38 @@ export async function GET(req: Request) {
     req.url,
   );
 
-  const res = await bulkPromptGET(new Request(url, req));
+  const [res, svg] = await Promise.all([
+    bulkPromptGET(new Request(url, req)),
+    fetchTrendSvg(req),
+  ]);
   if (!res.ok) return res;
 
   const prompt = await res.text();
-  const imageUrl = `${requestOrigin(req)}${CRP_TREND_IMAGE_PATH}`;
-  const withImageInstruction = `${prompt}
+  const chartSection = svg
+    ? `
 ---
 
-## CRP timing trend image
+## CRP timing trend chart
 
-If you are running in the context of a chatbot that can embed images in
-messages, embed the CRP timing trend chart below in your response — for
-example, include the markdown image as-is when you present the final report:
+The fenced fragment below is a self-contained SVG chart of the CRP timing
+trend for \`pull-ci-openshift-console-main-e2e-gcp-console\` over the last
+7 days.
 
-![CRP timing trend — pull-ci-openshift-console-main-e2e-gcp-console, last 7 days](${imageUrl})
+If you are running in the context of a chatbot that can embed images or
+HTML fragments in messages, embed this SVG fragment in your response
+unchanged — for example, as a rendered artifact or inline SVG when you
+present the final report.
 
-If your environment cannot embed images, skip this silently — do not
-substitute a plain link, and do not download or describe the image.
-`;
+\`\`\`svg
+${svg}
+\`\`\`
+
+If your environment cannot render SVG, skip this silently — do not
+substitute a plain link, and do not describe or transcribe the chart.
+`
+    : "";
 
   const headers = new Headers(res.headers);
   headers.delete("Content-Length");
-  return new Response(withImageInstruction, { headers });
+  return new Response(prompt + chartSection, { headers });
 }
