@@ -52,7 +52,8 @@ export function useCrpTimings() {
       await Promise.all(
         Array.from({ length: Math.min(4, batches.length) }, async () => {
           while (next < batches.length && !controller.signal.aborted) {
-            const batch = batches[(next += 1)];
+            const batch = batches[next];
+            next += 1;
             const response = await fetch("/api/crp-timings", {
               method: "POST",
               signal: controller.signal,

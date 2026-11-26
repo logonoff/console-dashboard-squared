@@ -95,8 +95,8 @@ export function useRunAnalysis(): UseRunAnalysisResult {
             if (cancelRef.current) {
               return;
             }
-            const { jobName: batchJobName, builds: batch } =
-              batches[(batchIdx += 1)];
+            const { jobName: batchJobName, builds: batch } = batches[batchIdx];
+            batchIdx += 1;
             const res = await fetch("/api/analyze", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
