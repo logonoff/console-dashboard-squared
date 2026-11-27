@@ -7,7 +7,9 @@
     "build": "next build",
     "start": "next start",
     "lint": "oxlint",
-    "format": "oxfmt"
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "test": "vitest run"
   },
   "dependencies": {
     "@patternfly/patternfly": "6.7.0",
