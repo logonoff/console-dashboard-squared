@@ -31,7 +31,7 @@ export interface UseRunAnalysisResult {
     windowDays: number,
     repo: Repository,
     force?: boolean,
-  ) => void;
+  ) => Promise<void>;
   cancel: () => void;
 }
 
@@ -155,6 +155,5 @@ export function useRunAnalysis(): UseRunAnalysisResult {
     [],
   );
 
-  // oxlint-disable-next-line typescript/no-misused-promises, typescript/strict-void-return -- tsrs misattributes the useCallback-wrapped async run here; it is awaited or voided at every call site
   return { analysis, loading, error, progress, run, cancel };
 }

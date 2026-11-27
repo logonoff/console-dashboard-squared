@@ -242,7 +242,13 @@ export function DashboardClient() {
             }
           }
         } else {
-          run(effectiveJob, combinedBuilds, windowDays, selectedRepo, force);
+          void run(
+            effectiveJob,
+            combinedBuilds,
+            windowDays,
+            selectedRepo,
+            force,
+          );
           if (selectedRepo.repo === "openshift/console") {
             // This probe runs alongside junit analysis; it reuses the timing cache.
             checkCrpTimingAvailability(combinedBuilds, controller.signal, force)

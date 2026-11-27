@@ -114,6 +114,7 @@ src/
     useCatalog.ts
     useRunAnalysis.ts    Client fan-out, progress, abort, force-refresh
     useCrpTimings.ts     Timing-only fan-out, abort, force-refresh; no junit scan
+    hookTestUtils.ts     Minimal renderHook harness (react-dom + act); hook tests run under jsdom via a per-file docblock
 ```
 
 ## Critical design decisions
