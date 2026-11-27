@@ -1,20 +1,24 @@
-FROM node:22-alpine AS base
+FROM registry.access.redhat.com/hi/nodejs:latest AS base
+
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+RUN npm install -g corepack@latest && corepack enable
 
 # ---- deps ----
 FROM base AS deps
+USER root
 WORKDIR /app
 
-# Install pnpm
-RUN corepack enable pnpm
+RUN npm install -g pnpm@${PNPM_VERSION}
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 
 # ---- builder ----
 FROM base AS builder
+USER root
 WORKDIR /app
 
-RUN corepack enable pnpm
+RUN npm install -g pnpm@${PNPM_VERSION}
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
@@ -32,16 +36,14 @@ ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3000
 ENV HOSTNAME=0.0.0.0
 
-# Non-root user for security
-RUN addgroup --system --gid 1001 nodejs \
- && adduser  --system --uid 1001 nextjs
-
-# Copy the standalone server and static assets produced by output: "standalone"
+# Copy the standalone server and static assets produced by output: "standalone".
+# The Hummingbird base has no adduser/addgroup — use its built-in non-root
+# uid 65532 ("container user") instead of creating one.
 COPY --from=builder /app/.next/standalone ./
-COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
-COPY --from=builder /app/public ./public
+COPY --from=builder --chown=65532:0 /app/.next/static ./.next/static
+COPY --from=builder --chown=65532:0 /app/public ./public
 
-USER nextjs
+USER 65532
 
 EXPOSE 3000
 
