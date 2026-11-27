@@ -1,5 +1,9 @@
 FROM registry.access.redhat.com/hi/nodejs:latest AS base
 
+# Node 26 no longer bundles corepack, and the Hummingbird base runs as a
+# non-root user by default — install corepack as root; pnpm itself is
+# resolved from the packageManager field in package.json.
+USER root
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN npm install -g corepack@latest && corepack enable
 
@@ -8,8 +12,6 @@ FROM base AS deps
 USER root
 WORKDIR /app
 
-RUN npm install -g pnpm@${PNPM_VERSION}
-
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 
@@ -17,8 +19,6 @@ RUN pnpm install --frozen-lockfile
 FROM base AS builder
 USER root
 WORKDIR /app
-
-RUN npm install -g pnpm@${PNPM_VERSION}
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
