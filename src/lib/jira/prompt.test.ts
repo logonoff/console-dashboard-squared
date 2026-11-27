@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { aggregate } from "@/lib/ci/aggregate";
+import { AGGREGATE_BRANCH } from "@/lib/ci/constants";
 import { REPOSITORIES } from "@/lib/ci/repository";
 import type {
   Build,
@@ -310,5 +311,74 @@ describe("generateBulkTriagePrompt filter options", () => {
     expect(markdown).toContain(`\`${LOW_SAMPLE}\``);
     expect(markdown).toContain(`\`${CI_STEP}\``);
     expect(actionableSuites(filterAnalysis, options)).toHaveLength(4);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Aggregate mode — branch → JIRA version mapping table
+// ---------------------------------------------------------------------------
+
+describe("generateBulkTriagePrompt branch-to-version table in aggregate mode", () => {
+  const MULTI_BRANCH = "dev-console/multi-branch.spec.ts";
+
+  // One failing suite across four builds on three branches, all distinct PRs:
+  // enough signal to stay actionable, and branches derived per build jobName.
+  const branchCases = [
+    { branch: "main", pr: 17_377, id: "2112292663146319900" },
+    { branch: "main", pr: 17_378, id: "2112292663146319901" },
+    { branch: "release-5.0", pr: 17_379, id: "2112292663146319902" },
+    { branch: "release-4.19", pr: 17_380, id: "2112292663146319903" },
+  ];
+
+  const aggBuilds: Build[] = branchCases.map(({ branch, pr, id }) => ({
+    id,
+    jobName: `pull-ci-openshift-console-${branch}-e2e-gcp-console`,
+    result: "FAILURE",
+    startedIso: "2026-10-19T01:00:00Z",
+    startedMs: Number(id.slice(-4)),
+    durationMs: 1000,
+    prNumber: pr,
+    prTitle: null,
+    prAuthor: null,
+    baseRef: branch,
+    objectPrefix: `pr-logs/pull/openshift_console/${pr}/pull-ci-openshift-console-${branch}-e2e-gcp-console/${id}/`,
+    spyglassUrl: "https://prow.ci.openshift.org/view/gs/x",
+  }));
+
+  const aggRuns: RunResult[] = aggBuilds.map((build) => ({
+    buildId: build.id,
+    startedIso: build.startedIso,
+    prowResult: "FAILURE",
+    status: "analyzed",
+    sourcePaths: ["junit-playwright.xml"],
+    suites: [suiteOf(MULTI_BRANCH, "test", [caseOf("MB-01", "fail")])],
+  }));
+
+  const aggJob: JobRef = {
+    branch: AGGREGATE_BRANCH,
+    suffix: "e2e-gcp-console",
+    name: "pull-ci-openshift-console-.*-e2e-gcp-console",
+    lastRunIso: null,
+  };
+
+  const aggAnalysis = aggregate(aggJob, aggBuilds, aggRuns, 14, repo);
+
+  it("renders one version mapping row per branch with the short form stripped of the z suffix", () => {
+    const markdown = generateBulkTriagePrompt(aggAnalysis, devVersion, repo);
+
+    expect(markdown).toContain("Branch → JIRA version mapping");
+    // main is at the dev version → trunk form
+    expect(markdown).toContain("| `main` | main | `5.1.0` | `5.1` | `5.1.z` |");
+    // branches below the dev version → z-stream, short form drops .z
+    expect(markdown).toContain(
+      "| `release-5.0` | 5.0 | `5.0.z` | `5.0` | `5.0.z` |",
+    );
+    expect(markdown).toContain(
+      "| `release-4.19` | 4.19 | `4.19.z` | `4.19` | `4.19.z` |",
+    );
+    // the bug this pins: the z column appended ".z" to an unstripped short
+    // form, producing "5.0.z.z"
+    expect(markdown).not.toContain(".z.z");
+    expect(markdown).not.toContain("5.0.z.z");
   });
 });

@@ -55,7 +55,7 @@ function runResult(buildId: string): RunResult {
 interface PostedBody {
   repo: string;
   job: string;
-  builds: { id: string }[];
+  builds: { id: string; objectPrefix?: string }[];
   force: boolean;
 }
 
@@ -109,6 +109,14 @@ describe("useRunAnalysis batch fan-out", () => {
     expect(posted).toHaveLength(20);
     expect([...posted].toSorted()).toStrictEqual(
       builds.map((b) => `${b.jobName}:${b.id}`).toSorted(),
+    );
+    // Full build objects are sent so ephemeral server instances can resolve
+    // the GCS prefix without the /api/runs cache (cross-instance miss).
+    const postedPrefixes = fetchMock.mock.calls.flatMap(([, init]) =>
+      postedBody(init).builds.map((b) => `${b.id}:${b.objectPrefix}`),
+    );
+    expect([...postedPrefixes].toSorted()).toStrictEqual(
+      builds.map((b) => `${b.id}:${b.objectPrefix}`).toSorted(),
     );
     // aggregate received the complete run set in the right shape
     expect(vi.mocked(aggregate)).toHaveBeenCalledTimes(1);
