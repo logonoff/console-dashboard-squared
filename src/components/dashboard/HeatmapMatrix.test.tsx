@@ -56,9 +56,7 @@ const withData = (suites: SuiteStat[], builds: Build[] = BUILDS): Analysis =>
 
 /** Suite basenames of the rendered data rows, in order. */
 const rowNames = (root: HTMLElement): string[] =>
-  queryAll('[role="row"]', root)
-    .slice(1)
-    .map((row) => text(queryAll('[role="gridcell"]', row)[0]));
+  queryAll("tbody tr", root).map((row) => text(query("th", row)));
 
 const matrix = (
   suites: SuiteStat[],
@@ -84,9 +82,7 @@ const matrix = (
 describe("suite-by-run matrix header", () => {
   it("renders one dated column per build, in analysis order", () => {
     const { container } = render(matrix([]));
-    const headers = queryAll('[role="columnheader"]', container).map((cell) =>
-      text(cell),
-    );
+    const headers = queryAll("thead th", container).map((cell) => text(cell));
     expect(headers).toStrictEqual([
       "Suite / spec",
       "Rate (k/n)",
@@ -100,16 +96,14 @@ describe("suite-by-run matrix header", () => {
     const { container } = render(
       matrix([], { builds: [build({ startedIso: "" })] }),
     );
-    const headers = queryAll('[role="columnheader"]', container).map((cell) =>
-      text(cell),
-    );
+    const headers = queryAll("thead th", container).map((cell) => text(cell));
     expect(headers).toStrictEqual(["Suite / spec", "Rate (k/n)", "?"]);
   });
 
   it("renders no data rows for an empty suite list", () => {
     const { container } = render(matrix([]));
-    expect(queryAll('[role="row"]', container)).toHaveLength(1);
-    expect(query('[role="grid"]', container)).toBe(
+    expect(queryAll("tbody tr", container)).toHaveLength(0);
+    expect(query("table", container)).toBe(
       byLabel("Test suite failure matrix", container),
     );
   });
@@ -127,24 +121,19 @@ describe("suite-by-run matrix rows", () => {
 
   it("shows the suite basename and the rate over its denominator", () => {
     const { container } = render(matrix([suite]));
-    const [, row] = queryAll('[role="row"]', container);
-    const cells = queryAll('[role="gridcell"]', row).map((cell) => text(cell));
-    expect(cells[0]).toBe("other-routes.spec.ts");
-    expect(cells[1]).toBe("40% (4/10)");
+    const [row] = queryAll("tbody tr", container);
+    expect(text(query("th", row))).toBe("other-routes.spec.ts");
+    expect(text(queryAll("td", row)[0])).toBe("40% (4/10)");
   });
 
   it("counts only hard failures or only flakes when that metric is selected", () => {
     const { container, rerender } = render(
       matrix([suite], { metric: "failureRate" }),
     );
-    expect(text(queryAll('[role="gridcell"]', container)[1])).toBe(
-      "30% (3/10)",
-    );
+    expect(text(queryAll("tbody td", container)[0])).toBe("30% (3/10)");
 
     rerender(matrix([suite], { metric: "flakeRate" }));
-    expect(text(queryAll('[role="gridcell"]', container)[1])).toBe(
-      "10% (1/10)",
-    );
+    expect(text(queryAll("tbody td", container)[0])).toBe("10% (1/10)");
   });
 
   it("tints the rate cell by bucket", () => {
@@ -155,9 +144,9 @@ describe("suite-by-run matrix rows", () => {
         rated("console/high.spec.ts", 0.5),
       ]),
     );
-    const rateCells = queryAll('[role="row"]', container)
-      .slice(1)
-      .map((row) => queryAll('[role="gridcell"]', row)[1].className);
+    const rateCells = queryAll("tbody tr", container).map(
+      (row) => queryAll("td", row)[0].className,
+    );
     expect(new Set(rateCells).size).toBe(3);
   });
 
@@ -216,7 +205,7 @@ describe("suite-by-run matrix filtering", () => {
       rated(`console/spec-${i}.spec.ts`, 0.4),
     );
     const { container } = render(matrix(many));
-    expect(queryAll('[role="row"]', container)).toHaveLength(151);
+    expect(queryAll("tbody tr", container)).toHaveLength(150);
   });
 });
 
@@ -228,7 +217,7 @@ describe("suite-by-run matrix selection", () => {
   it("selects the suite when its label is clicked", () => {
     const onSelectSuite = vi.fn<(suite: SuiteStat) => void>();
     const { container } = render(matrix([suite], { onSelectSuite }));
-    click(queryAll('[role="gridcell"]', container)[0]);
+    click(query("tbody th", container));
     expect(onSelectSuite).toHaveBeenCalledWith(suite);
   });
 
@@ -237,7 +226,7 @@ describe("suite-by-run matrix selection", () => {
     vi.useFakeTimers();
     const onSelectSuite = vi.fn<(suite: SuiteStat) => void>();
     const { container } = render(matrix([suite], { onSelectSuite }));
-    const [label] = queryAll('[role="gridcell"]', container);
+    const label = query("tbody th", container);
 
     keyDown(label, "a");
     expect(onSelectSuite).not.toHaveBeenCalled();

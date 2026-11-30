@@ -74,84 +74,85 @@ export function HeatmapMatrix({
   const cssVars = { "--run-count": runCount } as React.CSSProperties;
 
   return (
-    <div
-      role="grid"
+    <table
       className={styles.matrix}
       style={cssVars}
       aria-label="Test suite failure matrix"
     >
       {/* Header row */}
-      <div role="row" className={styles.matrixHeader}>
-        <div role="columnheader" className={styles.headerLabel}>
-          Suite / spec
-        </div>
-        <div role="columnheader" className={styles.headerRate}>
-          Rate (k/n)
-        </div>
-        {builds.map((b) => (
-          <Tooltip
-            key={b.id}
-            content={`${b.id} — ${b.startedIso} — PR #${b.prNumber ?? "?"}`}
-            position="top"
-          >
-            <div role="columnheader" className={styles.headerDate}>
-              {formatDate(b.startedIso)}
-            </div>
-          </Tooltip>
-        ))}
-      </div>
+      <thead className={styles.matrixSection}>
+        <tr className={styles.matrixHeader}>
+          <th scope="col" className={styles.headerLabel}>
+            Suite / spec
+          </th>
+          <th scope="col" className={styles.headerRate}>
+            Rate (k/n)
+          </th>
+          {builds.map((b) => (
+            <Tooltip
+              key={b.id}
+              content={`${b.id} — ${b.startedIso} — PR #${b.prNumber ?? "?"}`}
+              position="top"
+            >
+              <th scope="col" className={styles.headerDate}>
+                {formatDate(b.startedIso)}
+              </th>
+            </Tooltip>
+          ))}
+        </tr>
+      </thead>
 
       {/* Data rows */}
-      {visible.map((suite) => {
-        const rate = suite[metric];
-        const shown =
-          metric === "failureRate"
-            ? suite.failedIn
-            : metric === "flakeRate"
-              ? suite.flakedIn
-              : suite.failedIn + suite.flakedIn;
-        const pct = Math.round(rate * 100);
-        return (
-          <div key={suite.name} role="row" className={styles.matrixRow}>
-            {/* Label */}
-            <Tooltip content={suite.name} position="right">
-              <div
-                role="gridcell"
-                className={styles.rowLabel}
-                onClick={() => {
-                  onSelectSuite(suite);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
+      <tbody className={styles.matrixSection}>
+        {visible.map((suite) => {
+          const rate = suite[metric];
+          const shown =
+            metric === "failureRate"
+              ? suite.failedIn
+              : metric === "flakeRate"
+                ? suite.flakedIn
+                : suite.failedIn + suite.flakedIn;
+          const pct = Math.round(rate * 100);
+          return (
+            <tr key={suite.name} className={styles.matrixRow}>
+              {/* Label */}
+              <Tooltip content={suite.name} position="right">
+                <th
+                  scope="row"
+                  className={styles.rowLabel}
+                  onClick={() => {
                     onSelectSuite(suite);
-                  }
-                }}
-                tabIndex={0}
-              >
-                {basename(suite.name)}
-              </div>
-            </Tooltip>
-            {/* Rate column */}
-            <div
-              role="gridcell"
-              className={`${styles.rateCell} ${rateTintClass(rate)}`}
-            >
-              {pct}% ({shown}/{suite.appearedIn})
-            </div>
-            {/* Per-run cells */}
-            {builds.map((b) => (
-              <HeatmapCell
-                key={b.id}
-                state={suite.cells[b.id] ?? "nodata"}
-                label={`${suite.name.split("/").pop()} — build ${b.id}`}
-                onClick={() => {
-                  onSelectSuite(suite);
-                }}
-              />
-            ))}
-          </div>
-        );
-      })}
-    </div>
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      onSelectSuite(suite);
+                    }
+                  }}
+                  tabIndex={0}
+                >
+                  {basename(suite.name)}
+                </th>
+              </Tooltip>
+              {/* Rate column */}
+              <td className={`${styles.rateCell} ${rateTintClass(rate)}`}>
+                {pct}% ({shown}/{suite.appearedIn})
+              </td>
+              {/* Per-run cells */}
+              {builds.map((b) => (
+                <td key={b.id} className={styles.cellWrap}>
+                  <HeatmapCell
+                    state={suite.cells[b.id] ?? "nodata"}
+                    label={`${basename(suite.name)} — build ${b.id}`}
+                    onClick={() => {
+                      onSelectSuite(suite);
+                    }}
+                  />
+                </td>
+              ))}
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
   );
 }

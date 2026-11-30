@@ -537,20 +537,30 @@ describe("analysis loading", () => {
   });
 });
 
+// Both the suite table and the matrix render a <table>, so each view is
+// identified by its own accessible name rather than by tag.
+const suiteTable = () =>
+  queryAll('table[aria-label="Test suite failure table"]');
+const matrix = () => queryAll('table[aria-label="Test suite failure matrix"]');
+
 describe("heatmap views", () => {
   it("switches between the table, matrix and grid views", async () => {
     const { container } = await mountAnalyzed();
-    expect(queryAll("table")).toHaveLength(1);
+    expect(suiteTable()).toHaveLength(1);
+    expect(matrix()).toHaveLength(0);
 
     click(query("#view-matrix"));
-    expect(queryAll("table")).toHaveLength(0);
+    expect(suiteTable()).toHaveLength(0);
+    expect(matrix()).toHaveLength(1);
     expect(text(container)).toContain("Not in junit");
 
     click(query("#view-grid"));
+    expect(suiteTable()).toHaveLength(0);
+    expect(matrix()).toHaveLength(0);
     expect(text(container)).toContain("Not in junit");
 
     click(query("#view-table"));
-    expect(queryAll("table")).toHaveLength(1);
+    expect(suiteTable()).toHaveLength(1);
     expect(text(container)).not.toContain("Not in junit");
   });
 

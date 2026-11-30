@@ -74,11 +74,7 @@ export function HeatmapGrid({
           </span>
         )}
       </div>
-      <div
-        role="group"
-        className={styles.compactGrid}
-        aria-label="Test suite grid"
-      >
+      <fieldset className={styles.compactGrid} aria-label="Test suite grid">
         {visible.map((suite) => {
           const rate = displayRate(suite);
           return (
@@ -110,7 +106,7 @@ export function HeatmapGrid({
             </Tooltip>
           );
         })}
-      </div>
+      </fieldset>
     </div>
   );
 }
