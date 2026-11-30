@@ -95,6 +95,11 @@ export function renderQePatchFacts(
     "",
   ];
 
+  // Counts patches actually inlined, not groups visited: a group whose patch
+  // failed to download is not a patch, and letting it consume a slot would
+  // push a real diff out to a link while claiming the limit was reached.
+  let inlined = 0;
+
   for (const [i, group] of groups.entries()) {
     const [newest] = group.runs;
     const label =
@@ -122,7 +127,8 @@ export function renderQePatchFacts(
       `- Builds: ${buildIds(group.runs)}`,
     ].join("\n");
 
-    if (i < QE_PATCH_INLINE_LIMIT && group.content !== null) {
+    if (group.content !== null && inlined < QE_PATCH_INLINE_LIMIT) {
+      inlined += 1;
       sections.push(label, "", meta, "", "````diff", group.content, "````", "");
     } else if (group.content === null) {
       const link = newest.patchPath

@@ -161,6 +161,8 @@ describe("CRP graph PNG API", () => {
   it.each([
     { job: "https://example.com" },
     { repo: "openshift/console-operator" },
+    { repo: "constructor" },
+    { repo: "__proto__" },
     { view: "invalid" },
     { metric: "" },
     { width: "30000" },
@@ -331,6 +333,59 @@ describe("CRP graph PNG API", () => {
     expect(response.status).toBe(502);
     const body = (await response.json()) as { error: string };
     expect(body.error).toContain("HTTP 403");
+  });
+
+  it.each(['"nope"', "1e999", "-1", "8640000000001", "null"])(
+    "rejects the unusable build start timestamp %s with 502",
+    async (timestamp) => {
+      vi.mocked(gcsGetText).mockImplementation((name) =>
+        Promise.resolve(
+          name.endsWith("started.json")
+            ? `{"timestamp":${timestamp}}`
+            : '{"result":"FAILURE"}',
+        ),
+      );
+      const response = await GET(
+        request({ view: "loads", pr: "17379", buildId: build.id }),
+      );
+      expect(response.status).toBe(502);
+      await expect(response.json()).resolves.toStrictEqual({
+        error: "Invalid build start timestamp",
+      });
+      expect(fetchCrpTimings).not.toHaveBeenCalled();
+    },
+  );
+
+  it("leaves the base ref empty for a job name without a branch segment", async () => {
+    const branchless = "pull-ci-openshift-console-nobranch-e2e";
+    vi.mocked(fetchCatalog).mockResolvedValue([
+      {
+        id: "main",
+        jobs: [
+          {
+            name: branchless,
+            branch: "main",
+            suffix: "e2e",
+            lastRunIso: null,
+          },
+        ],
+      },
+    ]);
+    const response = await GET(
+      request({
+        job: branchless,
+        view: "loads",
+        pr: "17379",
+        buildId: build.id,
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(fetchCrpTimings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        baseRef: "",
+        objectPrefix: `pr-logs/pull/openshift_console/17379/${branchless}/${build.id}/`,
+      }),
+    );
   });
 
   it("returns 404 for a missing build and 409 for an unfinished build", async () => {

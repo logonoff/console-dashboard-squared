@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Cache } from "@/lib/cache";
 import { keys, TTL } from "@/lib/cache/keys";
+import { fetchCatalog } from "@/lib/ci/catalog";
 import { fetchCrpTimings } from "@/lib/ci/crp";
 import { POST } from "./route";
 
@@ -18,6 +19,9 @@ vi.mock(import("@/lib/cache"), () => ({
 vi.mock(import("@/lib/ci/crp"), async (original) => ({
   ...(await original()),
   fetchCrpTimings: vi.fn<typeof fetchCrpTimings>(),
+}));
+vi.mock(import("@/lib/ci/catalog"), () => ({
+  fetchCatalog: vi.fn<typeof fetchCatalog>(),
 }));
 
 const job = "pull-ci-openshift-console-main-e2e-gcp-console";
@@ -48,6 +52,8 @@ describe("Console CRP timings API", () => {
     null,
     [],
     { ...body, repo: "openshift/console-operator" },
+    { ...body, repo: "constructor" },
+    { ...body, repo: "__proto__" },
     { ...body, builds: Array.from({ length: 9 }, () => build) },
     { ...body, builds: [{ ...build, id: Number(build.id) }] },
     {
@@ -126,6 +132,79 @@ describe("Console CRP timings API", () => {
     expect(response.status).toBe(502);
     await expect(response.json()).resolves.toStrictEqual({
       error: "GCS unavailable",
+    });
+  });
+
+  it("returns a non-Error upstream failure as a 502 response", async () => {
+    cache.getOrLoad.mockRejectedValue("GCS exploded");
+    const response = await POST(request(body));
+    expect(response.status).toBe(502);
+    await expect(response.json()).resolves.toStrictEqual({
+      error: "GCS exploded",
+    });
+  });
+
+  it("loads the Console catalog on a cache miss", async () => {
+    cache.getOrLoad.mockImplementation(
+      (_key: unknown, _ttl: unknown, load: () => unknown) =>
+        Promise.resolve(load()),
+    );
+    vi.mocked(fetchCatalog).mockResolvedValue([
+      {
+        id: "main",
+        jobs: [
+          {
+            name: job,
+            branch: "main",
+            suffix: "e2e-gcp-console",
+            lastRunIso: null,
+          },
+        ],
+      },
+    ]);
+    const response = await POST(request(body));
+    expect(response.status).toBe(200);
+    expect(fetchCatalog).toHaveBeenCalledWith(
+      expect.objectContaining({ repo: "openshift/console" }),
+    );
+  });
+});
+
+describe("Console CRP timings request body shapes", () => {
+  it.each(["not json at all", "", '"openshift/console"', "42", "true"])(
+    "rejects the unparseable or non-object payload %j",
+    async (payload) => {
+      const response = await POST(
+        new Request("http://localhost/api/crp-timings", {
+          method: "POST",
+          body: payload,
+        }),
+      );
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toStrictEqual({
+        error: "Invalid JSON body",
+      });
+      expect(cache.getOrLoad).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    { ...body, job: 42 },
+    { ...body, job: null },
+    { ...body, builds: "every build" },
+    { ...body, builds: null },
+    { repo: "openshift/console", job },
+  ])("rejects the malformed field set %j", async (data) => {
+    const response = await POST(request(data));
+    expect(response.status).toBe(400);
+    expect(cache.getOrLoad).not.toHaveBeenCalled();
+  });
+
+  it("rejects a request with no repo at all", async () => {
+    const response = await POST(request({ job, builds: [build] }));
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toStrictEqual({
+      error: "CRP timings are only available for openshift/console",
     });
   });
 });

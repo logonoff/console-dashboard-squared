@@ -14,6 +14,12 @@ import { loadCrpTimings } from "@/lib/ci/crpService";
 import { renderCrpSvg } from "@/lib/ci/crpSvg";
 import { summarizeTiming } from "@/lib/ci/crpTimings";
 import { gcsGetText } from "@/lib/ci/gcs";
+import {
+  booleanParam,
+  errorResponse,
+  HttpError,
+  integerParam,
+} from "@/lib/ci/params";
 import { fetchBuildsInWindow } from "@/lib/ci/prow";
 import {
   branchFromJobName,
@@ -27,45 +33,31 @@ export const maxDuration = 60;
 const GRAPH_MAX_PAGES = 32;
 const GRAPH_MAX_RUNS = 512;
 
-class GraphError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-  ) {
-    super(message);
-    this.name = "GraphError";
-  }
-}
-
-function integer(
+/**
+ * The `buildId`/`pr` pair, or null when neither was supplied. The two are
+ * co-required, so they are validated together and travel together — a
+ * separate null check at each use site could never fire.
+ */
+function explicitBuildRef(
   params: URLSearchParams,
-  name: string,
-  fallback: number,
-  min: number,
-  max: number,
-): number {
-  const raw = params.get(name);
-  if (raw === null) {
-    return fallback;
+): { id: string; pr: string } | null {
+  const id = params.get("buildId");
+  const pr = params.get("pr");
+  if (id === null && pr === null) {
+    return null;
   }
-  if (!/^\d+$/.test(raw) || Number(raw) < min || Number(raw) > max) {
-    throw new GraphError(
-      `${name} must be an integer between ${min} and ${max}`,
+  if (
+    id === null ||
+    pr === null ||
+    !/^\d{15,25}$/.test(id) ||
+    !/^[1-9]\d{0,8}$/.test(pr)
+  ) {
+    throw new HttpError(
+      "buildId (15–25 digits) and pr (positive integer) must be supplied together",
       400,
     );
   }
-  return Number(raw);
-}
-
-function boolean(params: URLSearchParams, name: string): boolean {
-  const value = params.get(name);
-  if (value === null || value === "0" || value === "false") {
-    return false;
-  }
-  if (value === "1" || value === "true") {
-    return true;
-  }
-  throw new GraphError(`${name} must be 0, 1, false, or true`, 400);
+  return { id, pr };
 }
 
 async function explicitBuild(
@@ -83,10 +75,10 @@ async function explicitBuild(
     gcsGetText(`${prefix}finished.json`),
   ]);
   if (!startedText) {
-    throw new GraphError("Build not found", 404);
+    throw new HttpError("Build not found", 404);
   }
   if (!finishedText) {
-    throw new GraphError("Build has not finished", 409);
+    throw new HttpError("Build has not finished", 409);
   }
   const started = JSON.parse(startedText) as { timestamp?: unknown };
   const finished = JSON.parse(finishedText) as { result?: unknown };
@@ -96,7 +88,7 @@ async function explicitBuild(
     started.timestamp < 0 ||
     started.timestamp > 8_640_000_000_000
   ) {
-    throw new GraphError("Invalid build start timestamp", 502);
+    throw new HttpError("Invalid build start timestamp", 502);
   }
   const startedMs = started.timestamp * 1000;
   return {
@@ -118,7 +110,7 @@ export async function GET(req: Request) {
   try {
     const repo = REPOSITORIES["openshift/console"];
     if (params.has("repo") && params.get("repo") !== repo.repo) {
-      throw new GraphError(
+      throw new HttpError(
         "CRP graphs are only available for openshift/console",
         400,
       );
@@ -129,42 +121,32 @@ export async function GET(req: Request) {
       jobs.length > 64 ||
       jobs.some((job) => !jobNameRE(repo).test(job))
     ) {
-      throw new GraphError("Invalid Console job", 400);
+      throw new HttpError("Invalid Console job", 400);
     }
     const [job] = jobs;
     const view = params.get("view") ?? "trend";
     if (view !== "trend" && view !== "loads") {
-      throw new GraphError("view must be trend or loads", 400);
+      throw new HttpError("view must be trend or loads", 400);
     }
     if (view === "loads" && jobs.length !== 1) {
-      throw new GraphError("Repeated-load graphs require exactly one job", 400);
+      throw new HttpError("Repeated-load graphs require exactly one job", 400);
     }
     const metric = params.get("metric") ?? "sum";
     if (!metric.trim() || metric.length > 500) {
-      throw new GraphError("Invalid timing metric", 400);
+      throw new HttpError("Invalid timing metric", 400);
     }
-    const days = integer(params, "days", 14, 1, 90);
-    const width = integer(params, "width", 1200, 640, 2400);
-    const height = integer(params, "height", 600, 320, 1400);
-    const hideWithoutTimings = boolean(params, "hideWithoutTimings");
-    const force = boolean(params, "force");
+    const days = integerParam(params, "days", 14, 1, 90);
+    const width = integerParam(params, "width", 1200, 640, 2400);
+    const height = integerParam(params, "height", 600, 320, 1400);
+    const hideWithoutTimings = booleanParam(params, "hideWithoutTimings");
+    const force = booleanParam(params, "force");
     const retry = params.has("retry")
-      ? integer(params, "retry", 0, 0, 1000)
+      ? integerParam(params, "retry", 0, 0, 1000)
       : null;
-    const id = params.get("buildId");
-    const pr = params.get("pr");
-    if (
-      (id === null) !== (pr === null) ||
-      (id !== null &&
-        (!/^\d{15,25}$/.test(id) || !/^[1-9]\d{0,8}$/.test(pr ?? "")))
-    ) {
-      throw new GraphError(
-        "buildId (15–25 digits) and pr (positive integer) must be supplied together",
-        400,
-      );
-    }
+    const explicit = explicitBuildRef(params);
+    const id = explicit?.id ?? null;
     if (view === "trend" && (id !== null || retry !== null)) {
-      throw new GraphError("buildId, pr, and retry require view=loads", 400);
+      throw new HttpError("buildId, pr, and retry require view=loads", 400);
     }
 
     const cache = getCache();
@@ -178,13 +160,13 @@ export async function GET(req: Request) {
     );
     for (const name of jobs) {
       if (!knownJobs.has(name)) {
-        throw new GraphError(`Unknown job: ${name}`, 400);
+        throw new HttpError(`Unknown job: ${name}`, 400);
       }
     }
     let builds: Build[];
     let historyTruncated = false;
-    if (id !== null && pr !== null) {
-      builds = [await explicitBuild(job, pr, id)];
+    if (explicit) {
+      builds = [await explicitBuild(job, explicit.pr, explicit.id)];
     } else {
       const cutoffMs = Date.now() - days * 86_400_000;
       const bucket = hourBucket(cutoffMs);
@@ -235,7 +217,7 @@ export async function GET(req: Request) {
     // An exported image has no error drawer; report incomplete data explicitly.
     const errors = results.filter((result) => result.error);
     if (errors.length > 0) {
-      throw new GraphError(
+      throw new HttpError(
         `Could not read timing data for ${errors.length} runs: ${errors[0].error}`,
         502,
       );
@@ -247,33 +229,35 @@ export async function GET(req: Request) {
       retry === null
         ? selected?.latest
         : selected?.result?.attempts.find((entry) => entry.retry === retry);
-    const hasData =
-      view === "trend"
-        ? trendRows.some((row) => row.stats !== null)
-        : attempt && summarizeTiming(attempt, metric);
-    if (!hasData) {
-      throw new GraphError(
-        "No timings found for the requested graph, metric, or retry",
-        404,
-      );
+    const noData = new HttpError(
+      "No timings found for the requested graph, metric, or retry",
+      404,
+    );
+    // Each view narrows its own inputs before building the chart, so the
+    // subtitle never has to re-check values the 404 guard already proved.
+    let option;
+    let title;
+    let context;
+    if (view === "trend") {
+      if (!trendRows.some((row) => row.stats !== null)) {
+        throw noData;
+      }
+      option = crpTrendOption(trendRows, metric, {
+        timeZone: "UTC",
+        textColor: "#151515",
+        interactive: false,
+      });
+      title = "CRP-blame: mean duration across runs";
+      context = `${trendRows.length} runs · ${days} days requested · UTC`;
+    } else {
+      if (!selected || !attempt || !summarizeTiming(attempt, metric)) {
+        throw noData;
+      }
+      option = crpLoadOption(attempt, metric, "#151515");
+      title = "CRP-blame: repeated page loads";
+      context = `Build ${selected.build.id} · ${timingAttemptLabel(attempt.retry)}`;
     }
-    const option =
-      view === "trend"
-        ? crpTrendOption(trendRows, metric, {
-            timeZone: "UTC",
-            textColor: "#151515",
-            interactive: false,
-          })
-        : crpLoadOption(attempt, metric, "#151515");
-    const title =
-      view === "trend"
-        ? "CRP-blame: mean duration across runs"
-        : "CRP-blame: repeated page loads";
-    const context =
-      (view === "trend"
-        ? `${trendRows.length} runs · ${days} days requested · UTC`
-        : `Build ${selected?.build.id} · ${timingAttemptLabel(attempt?.retry ?? 0)}`) +
-      (historyTruncated ? " · History truncated" : "");
+    context += historyTruncated ? " · History truncated" : "";
     const svg = renderCrpSvg(option, {
       width,
       height,
@@ -291,9 +275,6 @@ export async function GET(req: Request) {
       },
     });
   } catch (err) {
-    return Response.json(
-      { error: err instanceof Error ? err.message : String(err) },
-      { status: err instanceof GraphError ? err.status : 502 },
-    );
+    return errorResponse(err);
   }
 }

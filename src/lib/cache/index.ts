@@ -60,6 +60,10 @@ class LayeredCache implements Cache {
   private misses = 0;
   // In-flight dedupe: concurrent callers for the same key share one Promise.
   private readonly inFlight = new Map<string, Promise<unknown>>();
+  // Monotonic per-key load counter. A load only writes its result if no later
+  // load for the same key has started, so a slow unforced load cannot
+  // overwrite the fresher value a force-refresh just stored.
+  private readonly generation = new Map<string, number>();
 
   constructor() {
     this.memory = new MemoryTier();
@@ -99,11 +103,15 @@ class LayeredCache implements Cache {
     load: () => Promise<T>,
     opts?: { force?: boolean },
   ): Promise<T> {
-    if (!opts?.force) {
-      const cached = await this.get<T>(key);
-      if (cached !== undefined) {
-        return cached;
-      }
+    if (opts?.force) {
+      // A forced caller is asking to bypass the cache. Joining a load that
+      // started before the refresh was requested would hand back exactly the
+      // value it asked to replace, so it runs on its own.
+      return this.runLoad(key, ttl, load);
+    }
+    const cached = await this.get<T>(key);
+    if (cached !== undefined) {
+      return cached;
     }
     // Dedupe concurrent loads for the same key
     const existing = this.inFlight.get(key);
@@ -111,16 +119,28 @@ class LayeredCache implements Cache {
       return existing as Promise<T>;
     }
 
-    const promise = (async () => {
-      const value = await load();
-      await this.set(key, value, ttl);
-      return value;
-    })().finally(() => {
+    const promise = this.runLoad(key, ttl, load).finally(() => {
       this.inFlight.delete(key);
     });
 
     this.inFlight.set(key, promise);
     return promise;
+  }
+
+  /** Run `load`, storing its result only if a later load has not superseded it. */
+  private async runLoad<T>(
+    key: string,
+    ttl: TtlMs,
+    load: () => Promise<T>,
+  ): Promise<T> {
+    const mine = (this.generation.get(key) ?? 0) + 1;
+    this.generation.set(key, mine);
+    const value = await load();
+    if (this.generation.get(key) === mine) {
+      this.generation.delete(key);
+      await this.set(key, value, ttl);
+    }
+    return value;
   }
 
   async invalidate(key: string): Promise<void> {

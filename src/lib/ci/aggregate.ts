@@ -82,11 +82,15 @@ function topMessages(messages: string[]): FailureMessageBucket[] {
 
 export function aggregate(
   job: JobRef,
-  builds: Build[],
+  unorderedBuilds: Build[],
   runs: RunResult[],
   windowDays: number,
   repo: Repository,
 ): Analysis {
+  // Aggregate mode concatenates one newest-first array per branch job, so the
+  // combined array is not in time order. Matrix columns, failingBuildIds and
+  // the QE-agent run list all document a newest-first contract.
+  const builds = unorderedBuilds.toSorted((a, b) => b.startedMs - a.startedMs);
   const now = new Date();
   const cutoffMs = now.getTime() - windowDays * 24 * 60 * 60 * 1000;
 
@@ -135,10 +139,12 @@ export function aggregate(
     const unhealthyPRs = new Set<number>(); // PRs with ≥1 unhealthy run
     const totalPRSet = new Set<number>(); // PRs where suite ran at all
     const branchSet = new Set<string>(); // branches where suite ran
-    // For topCases: map from case name → array of failure messages
+    // For topCases: keyed by (name, classname) — junit dedup groups cases on
+    // that pair, so a bare name key would count two same-named cases in one
+    // run as two runs and render "failed in 2/1 runs".
     const caseFailures = new Map<
       string,
-      { failedIn: number; messages: string[] }
+      { name: string; failedIn: number; messages: string[] }
     >();
     // QE-agent runs mentioning this suite (analyzed or patch-targeted)
     const qeRuns: QeAgentSuiteRun[] = [];
@@ -219,12 +225,11 @@ export function aggregate(
         // Accumulate per-case failure messages
         for (const c of suite.cases) {
           if (c.outcome === "fail") {
-            if (!caseFailures.has(c.name)) {
-              caseFailures.set(c.name, { failedIn: 0, messages: [] });
-            }
-            const entry = caseFailures.get(c.name);
+            const key = `${c.name}\0${c.classname ?? ""}`;
+            let entry = caseFailures.get(key);
             if (!entry) {
-              continue;
+              entry = { name: c.name, failedIn: 0, messages: [] };
+              caseFailures.set(key, entry);
             }
             entry.failedIn += 1;
             if (c.failureMessage) {
@@ -250,11 +255,11 @@ export function aggregate(
     const impact = failedIn + flakedIn;
 
     // Build topCases sorted by failedIn desc
-    const topCases: TopCase[] = [...caseFailures.entries()]
-      .toSorted((a, b) => b[1].failedIn - a[1].failedIn)
+    const topCases: TopCase[] = [...caseFailures.values()]
+      .toSorted((a, b) => b.failedIn - a.failedIn)
       .slice(0, TOP_CASES)
-      .map(([name, data]) => ({
-        name,
+      .map((data) => ({
+        name: data.name,
         failedIn: data.failedIn,
         messages: topMessages(data.messages),
       }));

@@ -74,6 +74,20 @@ describe("prowToBuild — bucket rename edge case", () => {
   });
 });
 
+const SPYGLASS_LINK = `/view/gs/test-platform-results-public/${RELATIVE_PATH}`;
+
+function buildsScript(raw: ProwBuild[]): string {
+  return `var allBuilds = ${JSON.stringify(raw)};\n`;
+}
+
+function serve(html: string, init?: ResponseInit) {
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(new Response(html, init));
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
 function history() {
   const pages = Array.from({ length: 13 }, (_, index) => {
     const id = (BigInt(BUILD_ID) - BigInt(index)).toString();
@@ -123,6 +137,41 @@ describe("job-history pagination limits", () => {
     expect(fetchMock).toHaveBeenCalledTimes(8);
   });
 
+  it("stops at the first page that has no older-runs link", async () => {
+    const fetchMock = serve(buildsScript([makeRaw(SPYGLASS_LINK)]));
+    const result = await fetchBuildsInWindow({
+      jobName: JOB_NAME,
+      cutoffMs: Date.UTC(2026, 0, 1),
+    });
+    expect(result.builds).toHaveLength(1);
+    expect(result.truncated).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("follows the highest older-runs cursor below the oldest build", async () => {
+    const oldest = BigInt(BUILD_ID);
+    const near = (oldest - 1n).toString();
+    const far = (oldest - 2n).toString();
+    const newer = (oldest + 1n).toString();
+    const links = [newer, near, far, near]
+      .map((id) => `<a href="?buildId=${id}">page</a>`)
+      .join("");
+    const first = `${buildsScript([makeRaw(SPYGLASS_LINK)])}${links}`;
+    const fetchMock = serve("<html>no builds</html>");
+    fetchMock.mockResolvedValueOnce(new Response(first));
+
+    const result = await fetchBuildsInWindow({
+      jobName: JOB_NAME,
+      cutoffMs: Date.UTC(2026, 0, 1),
+    });
+    expect(result.pagesFetched).toBe(2);
+    const [, secondCall] = fetchMock.mock.calls;
+    const [secondUrl] = secondCall;
+    expect(typeof secondUrl === "string" ? secondUrl : "").toContain(
+      `?buildId=${near}`,
+    );
+  });
+
   it("can continue beyond eight pages to cover the PNG's requested window", async () => {
     const fetchMock = history();
     const result = await fetchBuildsInWindow({
@@ -135,5 +184,75 @@ describe("job-history pagination limits", () => {
     expect(result.builds).toHaveLength(11);
     expect(result.builds.at(-1)?.id).toBe((BigInt(BUILD_ID) - 10n).toString());
     expect(fetchMock).toHaveBeenCalledTimes(12);
+  });
+});
+
+describe("job-history page parsing", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const window = { jobName: JOB_NAME, cutoffMs: Date.UTC(2026, 0, 1) };
+
+  it("stops when the page embeds no allBuilds array", async () => {
+    const fetchMock = serve("<html>job history is empty</html>");
+    const result = await fetchBuildsInWindow(window);
+    expect(result.builds).toStrictEqual([]);
+    expect(result.pagesFetched).toBe(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops when the embedded JSON is malformed", async () => {
+    serve("var allBuilds = [this is not json];\n");
+    const result = await fetchBuildsInWindow(window);
+    expect(result.builds).toStrictEqual([]);
+  });
+
+  it("stops when the oldest entry on a page is not an object", async () => {
+    serve("var allBuilds = [null];\n");
+    const result = await fetchBuildsInWindow(window);
+    expect(result.builds).toStrictEqual([]);
+  });
+
+  it("throws when prow rejects the request", async () => {
+    serve("forbidden", { status: 403 });
+    await expect(fetchBuildsInWindow(window)).rejects.toThrow(
+      `Prow job-history ${JOB_NAME}: HTTP 403`,
+    );
+  });
+
+  it("skips builds older than the cutoff and stops at the first one", async () => {
+    serve(buildsScript([makeRaw(SPYGLASS_LINK, { Started: "" })]));
+    const result = await fetchBuildsInWindow(window);
+    expect(result.builds).toStrictEqual([]);
+    expect(result.pagesFetched).toBe(1);
+  });
+});
+
+describe("prow metadata defaults", () => {
+  it("falls back when result, start time, and duration are absent", () => {
+    const partial = {
+      SpyglassLink: SPYGLASS_LINK,
+      ID: BUILD_ID,
+      Started: "",
+    } as ProwBuild;
+    const build = prowToBuild(partial, JOB_NAME);
+    expect(build.result).toBe("ERROR");
+    expect(build.startedMs).toBe(0);
+    expect(build.durationMs).toBe(0);
+    expect(build.prNumber).toBeNull();
+    expect(build.baseRef).toBe("");
+  });
+
+  it("reads the first pull request's metadata", () => {
+    const raw = makeRaw(SPYGLASS_LINK, {
+      Refs: {
+        base_ref: "release-5.0",
+        pulls: [{ number: 17_149, author: "someone", title: "Fix it" }],
+      },
+    });
+    const build = prowToBuild(raw, JOB_NAME);
+    expect(build.prNumber).toBe(17_149);
+    expect(build.prAuthor).toBe("someone");
+    expect(build.prTitle).toBe("Fix it");
+    expect(build.baseRef).toBe("release-5.0");
   });
 });

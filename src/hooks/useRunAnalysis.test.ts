@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aggregate } from "@/lib/ci/aggregate";
 import { REPOSITORIES } from "@/lib/ci/repository";
 import type { Analysis, Build, JobRef, RunResult } from "@/lib/ci/types";
-import { renderHook, unmountAll } from "./hookTestUtils";
+import { flush, flushAsync, renderHook, unmountAll } from "@/testing/render";
 import { useRunAnalysis } from "./useRunAnalysis";
 
 vi.mock(import("@/lib/ci/aggregate"), () => ({
@@ -64,7 +64,31 @@ function postedBody(init: RequestInit | undefined): PostedBody {
   return JSON.parse(raw) as PostedBody;
 }
 
+interface Deferred<T> {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+}
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+const okResults = (init: RequestInit | undefined): Response =>
+  Response.json({
+    results: postedBody(init).builds.map((b) => runResult(b.id)),
+  });
+
 const fetchMock = vi.fn<typeof fetch>();
+
+/** The AbortSignal handed to the n-th `/api/analyze` call. */
+function signalOf(call: number): AbortSignal {
+  const [, init] = fetchMock.mock.calls[call];
+  return init!.signal!;
+}
 
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
@@ -183,5 +207,298 @@ describe("useRunAnalysis batch fan-out", () => {
     expect(result.current.analysis).toBeNull();
     expect(result.current.loading).toBe(false);
     expect(vi.mocked(aggregate)).not.toHaveBeenCalled();
+  });
+
+  it("stringifies a rejection that is not an Error", async () => {
+    fetchMock.mockRejectedValue("socket hang up");
+
+    const result = renderHook(() => useRunAnalysis());
+    await act(async () => {
+      await result.current.run(job, [build("1", mainJob, 0)], 14, repo);
+    });
+
+    expect(result.current.error).toBe("socket hang up");
+    expect(result.current.analysis).toBeNull();
+  });
+
+  it("posts builds with no job name of their own under the selected job", async () => {
+    fetchMock.mockImplementation((_input, init) =>
+      Promise.resolve(okResults(init)),
+    );
+    vi.mocked(aggregate).mockReturnValue({} as unknown as Analysis);
+    const anonymous = { ...build(ids(1, 50)[0], mainJob, 0), jobName: "" };
+
+    const result = renderHook(() => useRunAnalysis());
+    await act(async () => {
+      await result.current.run(job, [anonymous], 14, repo);
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(postedBody(fetchMock.mock.calls[0][1]).job).toBe(job.name);
+  });
+});
+
+describe("superseded runs, cancellation and reset", () => {
+  it("keeps the newer run's analysis when a superseded run settles afterwards", async () => {
+    const first = deferred<Response>();
+    const second = deferred<Response>();
+    fetchMock
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const analysisA = { id: "A" } as unknown as Analysis;
+    const analysisB = { id: "B" } as unknown as Analysis;
+
+    const result = renderHook(() => useRunAnalysis());
+    let runA!: Promise<void>;
+    let runB!: Promise<void>;
+    flush(() => {
+      runA = result.current.run(
+        job,
+        [build(ids(1, 10)[0], mainJob, 0)],
+        14,
+        repo,
+      );
+    });
+    flush(() => {
+      runB = result.current.run(
+        job,
+        [build(ids(1, 20)[0], mainJob, 1)],
+        14,
+        repo,
+      );
+    });
+    expect(signalOf(0).aborted).toBe(true);
+
+    vi.mocked(aggregate).mockReturnValue(analysisB);
+    await flushAsync(async () => {
+      second.resolve(okResults(fetchMock.mock.calls[1][1]));
+      await runB;
+    });
+    expect(result.current.analysis).toBe(analysisB);
+
+    vi.mocked(aggregate).mockReturnValue(analysisA);
+    await flushAsync(async () => {
+      first.resolve(okResults(fetchMock.mock.calls[0][1]));
+      await runA;
+    });
+
+    expect(result.current.analysis).toBe(analysisB);
+    expect(vi.mocked(aggregate)).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the spinner on when a superseded run settles mid-flight", async () => {
+    const first = deferred<Response>();
+    const second = deferred<Response>();
+    fetchMock
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    vi.mocked(aggregate).mockReturnValue({} as unknown as Analysis);
+
+    const result = renderHook(() => useRunAnalysis());
+    let runA!: Promise<void>;
+    let runB!: Promise<void>;
+    flush(() => {
+      runA = result.current.run(
+        job,
+        [build(ids(1, 10)[0], mainJob, 0)],
+        14,
+        repo,
+      );
+    });
+    flush(() => {
+      runB = result.current.run(
+        job,
+        [build(ids(1, 20)[0], mainJob, 1)],
+        14,
+        repo,
+      );
+    });
+
+    await flushAsync(async () => {
+      first.resolve(okResults(fetchMock.mock.calls[0][1]));
+      await runA;
+    });
+    expect(result.current.loading).toBe(true);
+    expect(result.current.analysis).toBeNull();
+
+    await flushAsync(async () => {
+      second.resolve(okResults(fetchMock.mock.calls[1][1]));
+      await runB;
+    });
+    expect(result.current.loading).toBe(false);
+  });
+
+  it("cancel aborts the in-flight analyze request and stops the spinner", async () => {
+    const pending = deferred<Response>();
+    fetchMock.mockReturnValue(pending.promise);
+
+    const result = renderHook(() => useRunAnalysis());
+    let run!: Promise<void>;
+    flush(() => {
+      run = result.current.run(
+        job,
+        [build(ids(1, 30)[0], mainJob, 0)],
+        14,
+        repo,
+      );
+    });
+    expect(result.current.loading).toBe(true);
+    expect(signalOf(0).aborted).toBe(false);
+
+    flush(() => {
+      result.current.cancel();
+    });
+    expect(signalOf(0).aborted).toBe(true);
+    expect(result.current.loading).toBe(false);
+
+    await flushAsync(async () => {
+      pending.resolve(okResults(fetchMock.mock.calls[0][1]));
+      await run;
+    });
+    expect(result.current.analysis).toBeNull();
+    expect(result.current.error).toBeNull();
+    expect(vi.mocked(aggregate)).not.toHaveBeenCalled();
+  });
+
+  it("stops the queued batches as soon as a run is cancelled", async () => {
+    const builds = ids(16, 400).map((id, i) => build(id, mainJob, i));
+    const result = renderHook(() => useRunAnalysis());
+    fetchMock.mockImplementation((_input, init) => {
+      if (fetchMock.mock.calls.length === 1) {
+        result.current.cancel();
+      }
+      return Promise.resolve(okResults(init));
+    });
+
+    await act(async () => {
+      await result.current.run(job, builds, 14, repo);
+    });
+
+    // The second worker finds the signal aborted before it posts its batch.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result.current.analysis).toBeNull();
+    expect(result.current.error).toBeNull();
+    expect(result.current.loading).toBe(false);
+    expect(vi.mocked(aggregate)).not.toHaveBeenCalled();
+  });
+
+  it("aborts the in-flight analyze request when the hook unmounts", async () => {
+    const pending = deferred<Response>();
+    fetchMock.mockReturnValue(pending.promise);
+
+    const result = renderHook(() => useRunAnalysis());
+    let run!: Promise<void>;
+    flush(() => {
+      run = result.current.run(
+        job,
+        [build(ids(1, 40)[0], mainJob, 0)],
+        14,
+        repo,
+      );
+    });
+    expect(signalOf(0).aborted).toBe(false);
+
+    unmountAll();
+    expect(signalOf(0).aborted).toBe(true);
+
+    await flushAsync(async () => {
+      pending.resolve(okResults(fetchMock.mock.calls[0][1]));
+      await run;
+    });
+    expect(vi.mocked(aggregate)).not.toHaveBeenCalled();
+  });
+
+  it("reports no error for a request that fails after cancellation", async () => {
+    const result = renderHook(() => useRunAnalysis());
+    fetchMock.mockImplementation(() => {
+      result.current.cancel();
+      return Promise.reject(new Error("The user aborted a request."));
+    });
+
+    await act(async () => {
+      await result.current.run(
+        job,
+        [build(ids(1, 80)[0], mainJob, 0)],
+        14,
+        repo,
+      );
+    });
+
+    expect(result.current.error).toBeNull();
+    expect(result.current.analysis).toBeNull();
+    expect(result.current.loading).toBe(false);
+  });
+
+  it("reset clears the analysis, the error and the progress", async () => {
+    fetchMock.mockImplementation((_input, init) =>
+      Promise.resolve(okResults(init)),
+    );
+    vi.mocked(aggregate).mockReturnValue({} as unknown as Analysis);
+
+    const result = renderHook(() => useRunAnalysis());
+    await act(async () => {
+      await result.current.run(
+        job,
+        [build(ids(1, 60)[0], mainJob, 0)],
+        14,
+        repo,
+      );
+    });
+    expect(result.current.analysis).not.toBeNull();
+    expect(result.current.progress).toStrictEqual({ done: 1, total: 1 });
+
+    fetchMock.mockResolvedValue(Response.json({}, { status: 503 }));
+    await act(async () => {
+      await result.current.run(
+        job,
+        [build(ids(1, 70)[0], mainJob, 0)],
+        14,
+        repo,
+      );
+    });
+    expect(result.current.error).toBe("analyze: HTTP 503");
+    expect(result.current.analysis).not.toBeNull();
+
+    flush(() => {
+      result.current.reset();
+    });
+
+    expect(result.current.analysis).toBeNull();
+    expect(result.current.error).toBeNull();
+    expect(result.current.progress).toStrictEqual({ done: 0, total: 0 });
+    expect(result.current.loading).toBe(false);
+  });
+});
+
+describe("fan-out configuration without a process global", () => {
+  it("keeps the default batch size when process is unavailable", async () => {
+    const nodeProcess = globalThis.process;
+    vi.resetModules();
+    Reflect.deleteProperty(globalThis, "process");
+    let hook: typeof useRunAnalysis;
+    try {
+      ({ useRunAnalysis: hook } = await import("./useRunAnalysis"));
+    } finally {
+      globalThis.process = nodeProcess;
+    }
+    fetchMock.mockImplementation((_input, init) =>
+      Promise.resolve(okResults(init)),
+    );
+
+    const result = renderHook(() => hook());
+    await act(async () => {
+      await result.current.run(
+        job,
+        ids(12, 500).map((id, i) => build(id, mainJob, i)),
+        14,
+        repo,
+      );
+    });
+
+    expect(result.current.error).toBeNull();
+    const sizes = fetchMock.mock.calls.map(
+      ([, init]) => postedBody(init).builds.length,
+    );
+    expect(sizes).toStrictEqual([8, 4]);
   });
 });

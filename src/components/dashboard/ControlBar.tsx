@@ -56,7 +56,8 @@ interface Props {
   onRefresh: () => void;
   onForceRefresh: () => void;
   hasAnalysis: boolean;
-  onExportCsv: () => void;
+  /** Absent when there is no analysis to export; the button is disabled then. */
+  onExportCsv?: () => void;
   onBulkPrompt: () => void;
 }
 
@@ -187,11 +188,13 @@ function JobSelect({
       toggle={(ref) => (
         <MenuToggle
           ref={ref}
-          onClick={() => {
-            if (!disabled) {
-              setOpen(!open);
-            }
-          }}
+          onClick={
+            disabled
+              ? undefined
+              : () => {
+                  setOpen(!open);
+                }
+          }
           isExpanded={open && !disabled}
           isDisabled={disabled}
           style={{ minWidth: 200 }}

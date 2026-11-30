@@ -18,8 +18,9 @@ export const keys = {
   graphRuns: (jobName: string, days: number, bucket: number) =>
     `graphruns:v1:${jobName}:${days}:${bucket}`,
   junitPaths: (buildId: string) => `junitpaths:v1:${buildId}`,
-  // v2: adds qeAgent artifacts to the cached RunResult — v1 entries lack them
-  runResult: (buildId: string) => `runresult:v2:${buildId}`,
+  // v3: suites are deduplicated by name within a run — v1 entries predate
+  // qeAgent artifacts, v2 entries carry shadowed duplicate suites
+  runResult: (buildId: string) => `runresult:v3:${buildId}`,
   crpTimings: (buildId: string) => `crptimings:v1:${buildId}`,
   devVersion: (repoSlug: string) => `devversion:v1:${repoSlug}`,
 };

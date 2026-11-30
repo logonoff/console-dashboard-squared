@@ -1,18 +1,21 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { signalAborted } from "@/lib/abort";
 import { aggregate } from "@/lib/ci/aggregate";
-import { flagSet } from "@/lib/abort";
+import { positiveIntEnv } from "@/lib/ci/params";
 import type { Repository } from "@/lib/ci/repository";
 import type { Analysis, Build, JobRef, RunResult } from "@/lib/ci/types";
 
-const CLIENT_CONCURRENCY = Number(
-  typeof process !== "undefined"
-    ? (process.env.CI_CLIENT_CONCURRENCY ?? "4")
-    : "4",
+const CLIENT_CONCURRENCY = positiveIntEnv(
+  typeof process === "undefined"
+    ? undefined
+    : process.env.CI_CLIENT_CONCURRENCY,
+  4,
 );
-const BATCH_SIZE = Number(
-  typeof process !== "undefined" ? (process.env.CI_ANALYZE_BATCH ?? "8") : "8",
+const BATCH_SIZE = positiveIntEnv(
+  typeof process === "undefined" ? undefined : process.env.CI_ANALYZE_BATCH,
+  8,
 );
 
 export interface AnalysisProgress {
@@ -33,6 +36,7 @@ export interface UseRunAnalysisResult {
     force?: boolean,
   ) => Promise<void>;
   cancel: () => void;
+  reset: () => void;
 }
 
 export function useRunAnalysis(): UseRunAnalysisResult {
@@ -43,11 +47,25 @@ export function useRunAnalysis(): UseRunAnalysisResult {
     done: 0,
     total: 0,
   });
-  const cancelRef = useRef(false);
+  // One controller per run(). A shared boolean would be cleared by the next
+  // run(), un-cancelling the superseded one so it could still publish its
+  // analysis over the newer selection's.
+  const controllerRef = useRef<AbortController | null>(null);
 
   const cancel = useCallback(() => {
-    cancelRef.current = true;
+    controllerRef.current?.abort();
+    controllerRef.current = null;
+    setLoading(false);
   }, []);
+
+  const reset = useCallback(() => {
+    cancel();
+    setAnalysis(null);
+    setError(null);
+    setProgress({ done: 0, total: 0 });
+  }, [cancel]);
+
+  useEffect(() => () => controllerRef.current?.abort(), []);
 
   const run = useCallback(
     async (
@@ -57,7 +75,9 @@ export function useRunAnalysis(): UseRunAnalysisResult {
       repo: Repository,
       force = false,
     ) => {
-      cancelRef.current = false;
+      controllerRef.current?.abort();
+      const controller = new AbortController();
+      controllerRef.current = controller;
       setLoading(true);
       setError(null);
       setProgress({ done: 0, total: builds.length });
@@ -92,13 +112,14 @@ export function useRunAnalysis(): UseRunAnalysisResult {
         let batchIdx = 0;
         const worker = async (): Promise<void> => {
           while (batchIdx < batches.length) {
-            if (cancelRef.current) {
+            if (signalAborted(controller.signal)) {
               return;
             }
             const { jobName: batchJobName, builds: batch } = batches[batchIdx];
             batchIdx += 1;
             const res = await fetch("/api/analyze", {
               method: "POST",
+              signal: controller.signal,
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
                 repo: repo.repo,
@@ -127,6 +148,9 @@ export function useRunAnalysis(): UseRunAnalysisResult {
               throw new Error(`analyze: HTTP ${res.status}`);
             }
             const data = (await res.json()) as { results: RunResult[] };
+            if (signalAborted(controller.signal)) {
+              return;
+            }
             for (const r of data.results) {
               allRuns.push(r);
             }
@@ -141,19 +165,23 @@ export function useRunAnalysis(): UseRunAnalysisResult {
         );
         await Promise.all(workers);
 
-        if (!flagSet(cancelRef)) {
+        if (!signalAborted(controller.signal)) {
           setAnalysis(aggregate(job, builds, allRuns, windowDays, repo));
         }
       } catch (err) {
-        if (!flagSet(cancelRef)) {
+        if (!signalAborted(controller.signal)) {
           setError(err instanceof Error ? err.message : String(err));
         }
       } finally {
-        setLoading(false);
+        // Only the newest run owns the spinner; a superseded one must not
+        // clear it while the run that replaced it is still fetching.
+        if (controllerRef.current === controller) {
+          setLoading(false);
+        }
       }
     },
     [],
   );
 
-  return { analysis, loading, error, progress, run, cancel };
+  return { analysis, loading, error, progress, run, cancel, reset };
 }

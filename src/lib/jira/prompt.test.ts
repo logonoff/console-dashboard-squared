@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { aggregate } from "@/lib/ci/aggregate";
 import { AGGREGATE_BRANCH } from "@/lib/ci/constants";
+import type { Repository } from "@/lib/ci/repository";
 import { REPOSITORIES } from "@/lib/ci/repository";
 import type {
   Build,
@@ -11,6 +12,10 @@ import type {
   SuiteOrigin,
   SuiteResult,
 } from "@/lib/ci/types";
+import {
+  analysis as analysisFixture,
+  suiteStat as suiteStatFixture,
+} from "@/testing/fixtures";
 import { actionableSuites, generateBulkTriagePrompt } from "./bulkPrompt";
 import { generateBugPrompt } from "./prompt";
 
@@ -380,5 +385,108 @@ describe("generateBulkTriagePrompt branch-to-version table in aggregate mode", (
     // form, producing "5.0.z.z"
     expect(markdown).not.toContain(".z.z");
     expect(markdown).not.toContain("5.0.z.z");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Single-suite prompt without QE-agent artifacts
+// ---------------------------------------------------------------------------
+
+describe("generateBugPrompt for a suite with no QE-agent artifacts", () => {
+  const { markdown } = generateBugPrompt({
+    analysis: analysisFixture({
+      counts: {
+        total: 10,
+        analyzed: 7,
+        noArtifact: 1,
+        excluded: 1,
+        errored: 1,
+      },
+    }),
+    suite: suiteStatFixture({
+      name: "console/crud/`weird`|name.spec.ts",
+      searchTerm: "console/crud/weird.spec.ts",
+    }),
+    devVersion,
+    repo,
+    nowIso: "2026-11-24T12:00:00.000Z",
+  });
+
+  it("escapes backticks and pipes inside the suite's table cell", () => {
+    expect(markdown).toContain(
+      "| Test suite | `console/crud/'weird'\\|name.spec.ts` |",
+    );
+  });
+
+  it("adds errored builds to the excluded total", () => {
+    expect(markdown).toContain(
+      "| Builds excluded (pending/aborted/error/no artifact) | 3 |",
+    );
+  });
+
+  it("notes the absence of failing cases and sample runs", () => {
+    expect(markdown).toContain(
+      "_No hard failures recorded (all were flakes)._",
+    );
+    expect(markdown).toContain("_No failing run samples available._");
+  });
+
+  it("omits the QE-agent sections and keeps the step numbering at four", () => {
+    expect(markdown).not.toContain("QE-agent");
+    expect(markdown).not.toContain("| Fix PR |");
+    expect(markdown).toContain("## Step 4 — final report");
+  });
+});
+
+describe("generateBugPrompt version, summary, and sample-run handling", () => {
+  it("honours an explicit version override", () => {
+    const { markdown } = generateBugPrompt({
+      analysis: analysisFixture(),
+      suite: suiteStatFixture(),
+      devVersion,
+      repo,
+      versionOverride: "4.19.z",
+    });
+    expect(markdown).toContain(
+      'affectedVersion in ("4.19.z", "4.19", "4.19.z")',
+    );
+    expect(markdown).toContain('"name": "4.19.z"');
+  });
+
+  it("shortens an over-long summary to the suite basename", () => {
+    const stem = "a".repeat(140);
+    const { markdown } = generateBugPrompt({
+      analysis: analysisFixture(),
+      suite: suiteStatFixture({ name: `console/crud/${stem}.spec.ts` }),
+      devVersion,
+      repo,
+    });
+    expect(markdown).toContain(
+      `[ci-watcher]: main - ${stem}.spec.ts has 30% failure rate`,
+    );
+  });
+
+  it("tolerates a failing build that is no longer in the window", () => {
+    const { markdown } = generateBugPrompt({
+      analysis: analysisFixture(),
+      suite: suiteStatFixture({ failingBuildIds: ["2111111111111111111"] }),
+      devVersion,
+      repo,
+    });
+    expect(markdown).toContain("- `2111111111111111111` —  — PR #? — ");
+  });
+
+  it("falls back to the repo's own component name", () => {
+    const { markdown } = generateBugPrompt({
+      analysis: analysisFixture(),
+      suite: suiteStatFixture(),
+      devVersion,
+      // A component with no entry in JIRA.components
+      repo: { ...repo, component: "installer" } as unknown as Repository,
+    });
+    expect(markdown).toContain('component = "installer"');
+    expect(markdown).toContain(
+      '"components": [\n    {\n      "name": "installer"',
+    );
   });
 });

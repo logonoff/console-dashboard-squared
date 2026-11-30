@@ -158,6 +158,25 @@ describe("fixed CRP artifact discovery", () => {
     expect(vanished.status).toBe("error");
   });
 
+  it("stringifies non-Error failures from the download and the listing", async () => {
+    const refusal: unknown = "connection reset";
+    list([`${prefix}/crp-blame-timings.json`]);
+    vi.mocked(gcsGetText).mockRejectedValue(refusal);
+    const download = await fetchCrpTimings(build);
+    expect(download.status).toBe("error");
+    expect(download.error).toContain("connection reset");
+
+    vi.mocked(gcsListAll).mockImplementation(() => {
+      throw refusal;
+    });
+    await expect(fetchCrpTimings(build)).resolves.toStrictEqual({
+      buildId: build.id,
+      status: "error",
+      attempts: [],
+      error: "connection reset",
+    });
+  });
+
   it.each(["PENDING", "ABORTED", "ERROR"] as const)(
     "excludes %s runs without fetching",
     async (result) => {

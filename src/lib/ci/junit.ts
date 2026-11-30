@@ -50,22 +50,53 @@ const parser = new XMLParser({
 // Raw XML shape helpers
 // ---------------------------------------------------------------------------
 
-type Cdata = string | { "#cdata"?: string };
-
-function cdataText(v: Cdata | Cdata[] | null | undefined): string | null {
-  if (v === undefined || v === null) {
-    return null;
+/** Text of one or several CDATA sections; the parser yields a string or an array of them. */
+function cdataText(v: unknown): string | null {
+  if (typeof v === "string") {
+    return v.trim() || null;
   }
-  const arr = Array.isArray(v) ? v : [v];
-  const parts = arr.map((item) =>
-    typeof item === "string" ? item : (item["#cdata"] ?? ""),
-  );
-  return parts.join("").trim() || null;
+  if (Array.isArray(v)) {
+    return (v as string[]).join("").trim() || null;
+  }
+  return null;
 }
 
 function attr(obj: Record<string, unknown>, name: string): string {
   const v = obj[`@_${name}`];
   return typeof v === "string" ? v : "";
+}
+
+/**
+ * A `<failure>`/`<error>` element. fast-xml-parser collapses an element that
+ * has text but no attributes to a bare string, so the node is not always an
+ * object.
+ */
+type FailureNode = string | Record<string, unknown>;
+
+/** Attribute of a failure node, empty when the node collapsed to a string. */
+function nodeAttr(node: FailureNode, name: string): string {
+  return typeof node === "string" ? "" : attr(node, name);
+}
+
+/**
+ * Body text of a `<failure>`/`<error>` element.
+ *
+ * Playwright and jest wrap the body in CDATA, but gotestsum and ci-operator's
+ * own `junit_operator.xml` — present in every prow run — write it as plain
+ * text. The parser puts that text under `#text` when the element carries
+ * attributes and makes the whole node a string when it does not; reading only
+ * CDATA drops the entire failure report in both shapes.
+ */
+function elementBody(node: FailureNode): string | null {
+  if (typeof node === "string") {
+    return node.trim() || null;
+  }
+  const cdata = cdataText(node["#cdata"]);
+  if (cdata) {
+    return cdata;
+  }
+  const text = node["#text"];
+  return typeof text === "string" && text.trim() ? text : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -103,52 +134,97 @@ interface RawCase {
 }
 
 function dedup(raw: RawCase[], suiteName: string): CaseResult[] {
-  // Group by (suiteName, caseName, classname) in document order
-  type Key = string;
-  const groups = new Map<Key, RawCase[]>();
-  const order: Key[] = [];
+  // Group by (suiteName, caseName, classname). A Map iterates in insertion
+  // order, so document order is preserved without a separate key list — and
+  // every group holds at least the case that created it.
+  const groups = new Map<string, RawCase[]>();
 
   for (const c of raw) {
     const key = `${suiteName}\0${c.name}\0${c.classname ?? ""}`;
-    if (!groups.has(key)) {
-      groups.set(key, []);
-      order.push(key);
+    const group = groups.get(key);
+    if (group) {
+      group.push(c);
+    } else {
+      groups.set(key, [c]);
     }
-    groups.get(key)?.push(c);
   }
 
-  return order.flatMap((key): CaseResult[] => {
-    const group = groups.get(key);
-    if (!group || group.length === 0) {
-      return [];
-    }
-    const last = group.at(-1);
-    if (!last) {
-      return [];
-    }
+  return [...groups.values()].map((group): CaseResult => {
     const attempts = group.length;
+    const last = group[attempts - 1];
     const flaked =
       attempts > 1 &&
       last.outcome === "pass" &&
       group.slice(0, -1).some((c) => c.outcome === "fail");
-    return [
-      {
-        name: last.name,
-        classname: last.classname,
-        outcome: last.outcome,
-        attempts,
-        flaked,
-        failureType: last.failureType,
-        failureMessage: last.failureMessage,
-        timeSec: last.timeSec,
-      },
-    ];
+    return {
+      name: last.name,
+      classname: last.classname,
+      outcome: last.outcome,
+      attempts,
+      flaked,
+      failureType: last.failureType,
+      failureMessage: last.failureMessage,
+      timeSec: last.timeSec,
+    };
   });
 }
 
 // ---------------------------------------------------------------------------
 // Parsing one <testsuite> element
 // ---------------------------------------------------------------------------
+
+function summarize(cases: CaseResult[]): Pick<SuiteResult, "counts" | "ran"> {
+  let passed = 0;
+  let failed = 0;
+  let skipped = 0;
+  let flaked = 0;
+  for (const c of cases) {
+    if (c.outcome === "pass") {
+      passed += 1;
+      if (c.flaked) {
+        flaked += 1;
+      }
+    } else if (c.outcome === "fail") {
+      failed += 1;
+    } else {
+      skipped += 1;
+    }
+  }
+  return {
+    counts: { total: cases.length, passed, failed, skipped, flaked },
+    ran: cases.some((c) => c.outcome !== "skip"),
+  };
+}
+
+/**
+ * Collapse `<testsuite>` elements that share a name into one SuiteResult.
+ *
+ * jest emits one element per test file, so two files whose top-level
+ * `describe()` text matches produce two same-named elements in one document
+ * (14 of them in the frontend job). Every consumer indexes suites by name, so
+ * an unmerged duplicate is invisible — its failures never reach the heatmap.
+ *
+ * Cases are unioned rather than deduped: same-named elements are distinct
+ * suites that happen to share a title, not retries of one another.
+ */
+export function mergeSuitesByName(suites: SuiteResult[]): SuiteResult[] {
+  const byName = new Map<string, SuiteResult>();
+  for (const suite of suites) {
+    const existing = byName.get(suite.name);
+    if (existing) {
+      const cases = [...existing.cases, ...suite.cases];
+      byName.set(suite.name, {
+        ...existing,
+        file: existing.file ?? suite.file,
+        cases,
+        ...summarize(cases),
+      });
+    } else {
+      byName.set(suite.name, suite);
+    }
+  }
+  return [...byName.values()];
+}
 
 function parseSuite(
   suiteObj: Record<string, unknown>,
@@ -166,9 +242,8 @@ function parseSuite(
     const classname = attr(tc, "classname") || null;
     const timeSec = Number(attr(tc, "time")) || 0;
 
-    const failures =
-      (tc.failure as Record<string, unknown>[] | undefined) ?? [];
-    const errors = (tc.error as Record<string, unknown>[] | undefined) ?? [];
+    const failures = (tc.failure as FailureNode[] | undefined) ?? [];
+    const errors = (tc.error as FailureNode[] | undefined) ?? [];
     const skipped = tc.skipped !== undefined && tc.skipped !== null;
 
     let outcome: CaseOutcome = "pass";
@@ -178,17 +253,17 @@ function parseSuite(
     if (failures.length > 0) {
       outcome = "fail";
       const [f] = failures;
-      failureType = attr(f, "type") || null;
+      failureType = nodeAttr(f, "type") || null;
       failureMessage = normaliseMessage(
-        cdataText(f["#cdata"] as Cdata | undefined) ?? attr(f, "message"),
+        elementBody(f) ?? nodeAttr(f, "message"),
       );
     } else if (errors.length > 0) {
       // <error> counts as a failure — deliberate divergence from ci-search
       outcome = "fail";
       const [e] = errors;
-      failureType = attr(e, "type") || "error";
+      failureType = nodeAttr(e, "type") || "error";
       failureMessage = normaliseMessage(
-        cdataText(e["#cdata"] as Cdata | undefined) ?? attr(e, "message"),
+        elementBody(e) ?? nodeAttr(e, "message"),
       );
     } else if (skipped) {
       outcome = "skip";
@@ -206,31 +281,7 @@ function parseSuite(
 
   const cases = dedup(rawCases, name);
 
-  let passed = 0;
-  let failed = 0;
-  let skipped = 0;
-  let flaked = 0;
-  for (const c of cases) {
-    if (c.outcome === "pass" && !c.flaked) {
-      passed += 1;
-    } else if (c.outcome === "pass" && c.flaked) {
-      passed += 1;
-      flaked += 1;
-    } else if (c.outcome === "fail") {
-      failed += 1;
-    } else if (c.outcome === "skip") {
-      skipped += 1;
-    }
-  }
-
-  return {
-    name,
-    file,
-    origin,
-    cases,
-    counts: { total: cases.length, passed, failed, skipped, flaked },
-    ran: cases.some((c) => c.outcome !== "skip"),
-  };
+  return { name, file, origin, cases, ...summarize(cases) };
 }
 
 // ---------------------------------------------------------------------------
@@ -255,8 +306,8 @@ export function parseJunit(xml: string): ParseResult {
 
   if (doc.testsuites) {
     // Root <testsuites>
-    const ts = doc.testsuites as Record<string, unknown>[];
-    const root = ts[0] ?? {};
+    // isArray() guarantees a non-empty array whenever the key is present.
+    const [root] = doc.testsuites as Record<string, unknown>[];
     suiteArray =
       (root.testsuite as Record<string, unknown>[] | undefined) ?? [];
   } else if (doc.testsuite) {
@@ -269,6 +320,10 @@ export function parseJunit(xml: string): ParseResult {
   }
 
   const suites: SuiteResult[] = [];
+  // Cypress/Mocha put the spec path on the empty "Root Suite" placeholder, not
+  // on the describe-block suite that follows it. SuiteStat.searchTerm needs
+  // that path, so carry it forward to the suites the placeholder introduces.
+  let specFile: string | null = null;
 
   for (const s of suiteArray) {
     const suiteName = attr(s, "name");
@@ -278,14 +333,16 @@ export function parseJunit(xml: string): ParseResult {
       suiteName === "Root Suite" &&
       (Number.isNaN(testCount) || testCount === 0)
     ) {
+      specFile = attr(s, "file") || null;
       continue;
     }
 
     const origin: SuiteOrigin = isCiOperatorJunit(suiteName)
       ? "ci-operator"
       : "test";
-    suites.push(parseSuite(s, origin));
+    const parsed = parseSuite(s, origin);
+    suites.push(parsed.file ? parsed : { ...parsed, file: specFile });
   }
 
-  return { suites, unwrapped };
+  return { suites: mergeSuitesByName(suites), unwrapped };
 }

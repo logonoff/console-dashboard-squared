@@ -54,7 +54,7 @@ const EMPTY_DEV_VERSION: DevVersionResult = {
 };
 
 const ALL_REPOS = Object.values(REPOSITORIES);
-const DEFAULT_REPO = REPOSITORIES["openshift/console"] ?? ALL_REPOS[0];
+const DEFAULT_REPO = REPOSITORIES["openshift/console"];
 
 const CrpTimingsView = dynamic(
   () => import("./CrpTimingsView").then((module) => module.CrpTimingsView),
@@ -75,10 +75,14 @@ export function DashboardClient() {
   const [selectedRepo, setSelectedRepo] = useState<Repository>(DEFAULT_REPO);
 
   // Catalog
-  const { branches, loading: catalogLoading } = useCatalog(selectedRepo);
+  const {
+    branches,
+    loading: catalogLoading,
+    error: catalogError,
+  } = useCatalog(selectedRepo);
   const [selectedBranch, setSelectedBranch] = useState<string | null>(null);
   // useJobs only when not in aggregate mode — returns [] when branch is null
-  const { jobs: singleBranchJobs } = useJobs(
+  const { jobs: singleBranchJobs, error: jobsError } = useJobs(
     selectedBranch === AGGREGATE_BRANCH ? null : selectedBranch,
     selectedRepo,
   );
@@ -88,14 +92,11 @@ export function DashboardClient() {
     if (branches.length === 0) {
       return [];
     }
-    const suffixSets = branches.map(
+    // branches is non-empty here, so destructuring always yields a first set.
+    const [first, ...rest] = branches.map(
       (b) => new Set(b.jobs.map((j) => j.suffix)),
     );
-    const first = suffixSets.at(0);
-    const rest = suffixSets.slice(1);
-    const common = [...(first ?? [])].filter((s) =>
-      rest.every((set) => set.has(s)),
-    );
+    const common = [...first].filter((s) => rest.every((set) => set.has(s)));
     return common.toSorted().map((suffix) => ({
       branch: AGGREGATE_BRANCH,
       suffix,
@@ -122,10 +123,15 @@ export function DashboardClient() {
   const [bulkTriageOpen, setBulkTriageOpen] = useState(false);
 
   // Selected suite (drawer)
-  const [selectedSuite, setSelectedSuite] = useState<SuiteStat | null>(null);
+  // Stored by name, not by object: a refresh or window change rebuilds every
+  // SuiteStat, and holding the old object would leave the drawer showing
+  // pre-refresh numbers for a suite the table has already updated.
+  const [selectedSuiteName, setSelectedSuiteName] = useState<string | null>(
+    null,
+  );
   // Clicking the same suite again closes the drawer.
   const toggleSuite = (suite: SuiteStat) => {
-    setSelectedSuite((prev) => (prev?.name === suite.name ? null : suite));
+    setSelectedSuiteName((prev) => (prev === suite.name ? null : suite.name));
   };
 
   // Dev version
@@ -141,7 +147,15 @@ export function DashboardClient() {
   }, [selectedRepo.repo]);
 
   // Analysis
-  const { analysis, loading, error, progress, run, cancel } = useRunAnalysis();
+  const {
+    analysis,
+    loading,
+    error,
+    progress,
+    run,
+    cancel,
+    reset: resetAnalysis,
+  } = useRunAnalysis();
   const {
     analysis: timingAnalysis,
     loading: timingLoading,
@@ -156,13 +170,21 @@ export function DashboardClient() {
   const activeLoading = isTimings ? timingLoading : loading;
   const activeProgress = isTimings ? timingProgress : progress;
   const [fetchError, setFetchError] = useState<string | null>(null);
-  const activeError = fetchError ?? (isTimings ? timingError : error);
+  const activeError =
+    fetchError ??
+    catalogError ??
+    jobsError ??
+    (isTimings ? timingError : error);
   const prefetchRef = useRef<AbortController | null>(null);
   // Tracks the /api/runs prefetch so the spinner appears before run() is called.
   const [pendingFetch, setPendingFetch] = useState(false);
 
   const selectedJob = selectedJobName
-    ? (jobs.find((j) => j.name === selectedJobName) ?? null)
+    ? jobs.find((j) => j.name === selectedJobName)
+    : undefined;
+
+  const selectedSuite = selectedSuiteName
+    ? (analysis?.suites.find((s) => s.name === selectedSuiteName) ?? null)
     : null;
 
   const jobsToAnalyze = useMemo(() => {
@@ -303,7 +325,7 @@ export function DashboardClient() {
     setFetchError(null);
     resetTimings();
     cancel();
-    setSelectedSuite(null);
+    setSelectedSuiteName(null);
     if (clearAvailability) {
       setCrpAvailability({ key: "", available: false });
       if (view === "timings") {
@@ -314,6 +336,10 @@ export function DashboardClient() {
 
   const handleRepoChange = (repo: Repository) => {
     clearSelection();
+    // The old repo's suites must not outlive the switch: CSV export and the
+    // bulk prompt read `analysis` while every other prop is already the new
+    // repo's, which would pair its JIRA component with the old repo's data.
+    resetAnalysis();
     if (repo.repo !== "openshift/console" && view === "timings") {
       setView("table");
     }
@@ -322,26 +348,28 @@ export function DashboardClient() {
     setSelectedRepo(repo);
     setSelectedBranch(null);
     setSelectedJobName(null);
-    setSelectedSuite(null);
+    setSelectedSuiteName(null);
   };
 
   const handleBranchChange = (branch: string) => {
     clearSelection();
+    resetAnalysis();
     setSelectedBranch(branch);
     setSelectedJobName(null);
-    setSelectedSuite(null);
+    setSelectedSuiteName(null);
   };
 
   const handleJobChange = (jobName: string) => {
     clearSelection();
+    resetAnalysis();
     setSelectedJobName(jobName);
-    setSelectedSuite(null);
+    setSelectedSuiteName(null);
   };
 
+  // ControlBar only offers the timings view when hasCrpTimings, and
+  // `isTimings` additionally requires the console repo, so there is no
+  // unreachable state to guard against here.
   const handleViewChange = (next: ViewKey) => {
-    if (next === "timings" && !hasCrpTimings) {
-      return;
-    }
     if ((next === "timings") !== isTimings) {
       clearSelection(false);
     }
@@ -393,13 +421,14 @@ export function DashboardClient() {
             void doRun(true);
           }}
           hasAnalysis={Boolean(analysis)}
-          onExportCsv={() => {
-            if (!analysis) {
-              return;
-            }
-            const filename = `ci-watcher-${analysis.job.suffix}-${analysis.windowDays}d-${new Date().toISOString().slice(0, 10)}.csv`;
-            downloadCsv(generateCsv(analysis), filename);
-          }}
+          onExportCsv={
+            analysis
+              ? () => {
+                  const filename = `ci-watcher-${analysis.job.suffix}-${analysis.windowDays}d-${new Date().toISOString().slice(0, 10)}.csv`;
+                  downloadCsv(generateCsv(analysis), filename);
+                }
+              : undefined
+          }
           onBulkPrompt={() => {
             setBulkTriageOpen(true);
           }}
@@ -444,12 +473,13 @@ export function DashboardClient() {
               selectedSuite &&
               analysis && (
                 <SuiteDetailPanel
+                  key={selectedSuite.name}
                   suite={selectedSuite}
                   analysis={analysis}
                   devVersion={devVersion}
                   repo={selectedRepo}
                   onClose={() => {
-                    setSelectedSuite(null);
+                    setSelectedSuiteName(null);
                   }}
                 />
               )

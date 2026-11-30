@@ -18,6 +18,33 @@ import type {
   SuiteResult,
 } from "./types";
 
+/**
+ * Pick one SuiteResult per suite name across the run's junit files.
+ *
+ * A console run publishes the same suites twice: `junit-playwright.xml` keeps
+ * every retry as its own `<testcase>`, while `playwright-standard-junit.xml`
+ * has already collapsed them and therefore reports zero flakes. Unioning the
+ * two would double every case count, and taking whichever sorts first makes
+ * the flake rate depend on a filename. Keep the copy that recorded the most
+ * attempts — that is the one still carrying the retry information the flake
+ * rate is derived from.
+ */
+function resolveSuitesAcrossFiles(
+  files: { rel: string; suites: SuiteResult[] }[],
+): SuiteResult[] {
+  const chosen = new Map<string, { suite: SuiteResult; attempts: number }>();
+  for (const file of files) {
+    for (const suite of file.suites) {
+      const attempts = suite.cases.reduce((sum, c) => sum + c.attempts, 0);
+      const existing = chosen.get(suite.name);
+      if (!existing || attempts > existing.attempts) {
+        chosen.set(suite.name, { suite, attempts });
+      }
+    }
+  }
+  return [...chosen.values()].map((entry) => entry.suite);
+}
+
 export async function analyzeBuild(build: Build): Promise<RunResult> {
   const base: Pick<RunResult, "buildId" | "startedIso" | "prowResult"> = {
     buildId: build.id,
@@ -88,8 +115,7 @@ export async function analyzeBuild(build: Build): Promise<RunResult> {
     }),
   );
 
-  // Merge suites across files, keyed by (objectPath, suiteName)
-  const allSuites: SuiteResult[] = [];
+  const parsedFiles: { rel: string; suites: SuiteResult[] }[] = [];
   const sourcePaths: string[] = [];
   const errors: string[] = [];
 
@@ -98,9 +124,11 @@ export async function analyzeBuild(build: Build): Promise<RunResult> {
       errors.push(String(r.reason));
     } else {
       sourcePaths.push(r.value.rel);
-      allSuites.push(...r.value.suites);
+      parsedFiles.push(r.value);
     }
   }
+
+  const allSuites = resolveSuitesAcrossFiles(parsedFiles);
 
   if (allSuites.length === 0 && errors.length > 0) {
     return {

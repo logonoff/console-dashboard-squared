@@ -4,7 +4,9 @@
  * Self-disabling on read-only / inaccessible filesystems (Vercel read-only FS).
  * Uses /tmp by default, or CI_CACHE_DIR if set.
  *
- * Keys are namespaced (first segment) so clearPrefix can rm -rf a directory.
+ * Keys are namespaced (first segment) so clearPrefix only has to walk one
+ * directory. The key is stored inside the entry because the filename is a
+ * hash and cannot be matched against a prefix.
  * Writes are atomic: writeFile(tmp) → rename(tmp, final).
  *
  * Imports node: builtins explicitly so accidental client bundling fails loudly.
@@ -13,9 +15,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   mkdir,
+  readdir,
   readFile,
   rename,
-  rm,
   unlink,
   writeFile,
 } from "node:fs/promises";
@@ -41,17 +43,20 @@ const ROOT =
   path.join(tmpdir(), "console-dashboard-squared-cache");
 
 function keyToPath(key: string): string {
-  const namespace = key.split(":")[0] ?? "misc";
+  const [namespace] = key.split(":");
   const hash = createHash("sha256").update(key).digest("hex");
   const shard = hash.slice(0, 2);
   return path.join(ROOT, namespace, shard, `${hash}.json`);
 }
 
 function namespaceDir(prefix: string): string {
-  return path.join(
-    /* turbopackIgnore: true */ ROOT,
-    prefix.split(":")[0] ?? "misc",
-  );
+  const [namespace] = prefix.split(":");
+  return path.join(/* turbopackIgnore: true */ ROOT, namespace);
+}
+
+/** On-disk entry: the cache entry plus the key it was stored under. */
+interface StoredEntry<T> extends CacheEntry<T> {
+  k?: string;
 }
 
 export class FsTier implements CacheTier {
@@ -98,7 +103,8 @@ export class FsTier implements CacheTier {
     const filePath = keyToPath(key);
     try {
       const raw = await readFile(filePath, "utf8");
-      return JSON.parse(raw) as CacheEntry<T>;
+      const stored = JSON.parse(raw) as StoredEntry<T>;
+      return { v: stored.v, exp: stored.exp };
     } catch (err) {
       if (isErrnoException(err) && err.code === "ENOENT") {
         return undefined;
@@ -123,9 +129,10 @@ export class FsTier implements CacheTier {
     const filePath = keyToPath(key);
     const dir = path.join(filePath, "..");
     const tmp = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
+    const body = JSON.stringify({ ...entry, k: key } satisfies StoredEntry<T>);
     try {
       await mkdir(dir, { recursive: true });
-      await writeFile(tmp, JSON.stringify(entry), "utf8");
+      await writeFile(tmp, body, "utf8");
       await rename(tmp, filePath);
     } catch (err) {
       await unlink(tmp).catch(() => {});
@@ -133,7 +140,7 @@ export class FsTier implements CacheTier {
         // mkdir might have raced; try once more
         try {
           await mkdir(dir, { recursive: true });
-          await writeFile(tmp, JSON.stringify(entry), "utf8");
+          await writeFile(tmp, body, "utf8");
           await rename(tmp, filePath);
         } catch (err_) {
           this.handleError(err_, "set-retry");
@@ -152,13 +159,48 @@ export class FsTier implements CacheTier {
     await unlink(filePath).catch(() => {});
   }
 
+  /**
+   * Remove every entry whose key starts with `prefix`.
+   *
+   * Deleting the whole namespace directory would be simpler, but the memory
+   * tier matches the exact prefix — and dropping an entire namespace of
+   * immutable run results because one build was invalidated means re-reading
+   * every one of them from GCS.
+   */
   async clearPrefix(prefix: string): Promise<void> {
     if (this.disabled) {
       return;
     }
-    const dir = namespaceDir(prefix);
-    await rm(dir, { recursive: true, force: true }).catch((err: unknown) => {
-      this.handleError(err, "clearPrefix");
-    });
+    try {
+      const dir = namespaceDir(prefix);
+      const entries = await readdir(dir, {
+        recursive: true,
+        withFileTypes: true,
+      });
+      await Promise.all(
+        entries
+          .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
+          .map(async (entry) => {
+            const filePath = path.join(entry.parentPath, entry.name);
+            const raw = await readFile(filePath, "utf8").catch(() => null);
+            if (raw === null) {
+              return;
+            }
+            let stored: StoredEntry<unknown>;
+            try {
+              stored = JSON.parse(raw) as StoredEntry<unknown>;
+            } catch {
+              return;
+            }
+            if (stored.k?.startsWith(prefix)) {
+              await unlink(filePath).catch(() => {});
+            }
+          }),
+      );
+    } catch (err) {
+      if (!(isErrnoException(err) && err.code === "ENOENT")) {
+        this.handleError(err, "clearPrefix");
+      }
+    }
   }
 }

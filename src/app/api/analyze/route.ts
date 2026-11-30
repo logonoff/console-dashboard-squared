@@ -1,16 +1,24 @@
 import { getCache } from "@/lib/cache";
 import { keys, TTL } from "@/lib/cache/keys";
-import { analyzeBuild } from "@/lib/ci/analyze";
 import { fetchCatalog } from "@/lib/ci/catalog";
 import { pool } from "@/lib/ci/concurrency";
+import { errorResponse, HttpError, positiveIntEnv } from "@/lib/ci/params";
 import { jobNameRE, objectPrefixRE, parseRepoParam } from "@/lib/ci/repository";
-import type { Build, RunResult } from "@/lib/ci/types";
+import { loadRunResult } from "@/lib/ci/runService";
+import type { Build, ProwResult } from "@/lib/ci/types";
 
 export const maxDuration = 60;
 
-const BATCH_CAP = Number(process.env.CI_ANALYZE_BATCH ?? "8");
-const CONCURRENCY = Number(process.env.CI_MAX_CONCURRENCY ?? "6");
+const BATCH_CAP = positiveIntEnv(process.env.CI_ANALYZE_BATCH, 8);
+const CONCURRENCY = positiveIntEnv(process.env.CI_MAX_CONCURRENCY, 6);
 const BUILD_ID_RE = /^\d{15,25}$/;
+const PROW_RESULTS = new Set<ProwResult>([
+  "SUCCESS",
+  "FAILURE",
+  "PENDING",
+  "ABORTED",
+  "ERROR",
+]);
 
 interface AnalyzeBody {
   repo?: string;
@@ -40,7 +48,11 @@ async function validateJob(
 export async function POST(req: Request) {
   let body: AnalyzeBody;
   try {
-    body = (await req.json()) as AnalyzeBody;
+    const parsed = (await req.json()) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return Response.json({ error: "Invalid JSON" }, { status: 400 });
+    }
+    body = parsed;
   } catch {
     return Response.json({ error: "Invalid JSON" }, { status: 400 });
   }
@@ -52,97 +64,87 @@ export async function POST(req: Request) {
     force = false,
   } = body;
 
-  const repo = parseRepoParam(repoSlug);
-  if (!repo) {
-    return Response.json(
-      { error: `Unknown repo "${repoSlug}"` },
-      { status: 400 },
-    );
-  }
-
-  const JOB_NAME_RE = jobNameRE(repo);
-  const OBJECT_PREFIX_RE = objectPrefixRE(repo);
-
-  // Validate job name structure
-  if (!JOB_NAME_RE.test(jobName)) {
-    return Response.json({ error: "Invalid job name" }, { status: 400 });
-  }
-  // Validate batch size
-  if (!Array.isArray(builds) || builds.length > BATCH_CAP) {
-    return Response.json(
-      { error: `builds must be an array of at most ${BATCH_CAP} items` },
-      { status: 400 },
-    );
-  }
-
-  // Validate and extract each build object
-  const validatedBuilds: Build[] = [];
-  for (const raw of builds) {
-    if (!raw || typeof raw !== "object") {
-      return Response.json({ error: "Invalid build object" }, { status: 400 });
-    }
-    const b = raw as Record<string, unknown>;
-    const id = str(b.id);
-    const objectPrefix = str(b.objectPrefix);
-    if (!BUILD_ID_RE.test(id)) {
-      return Response.json(
-        { error: `Invalid buildId: ${id}` },
-        { status: 400 },
-      );
-    }
-    if (!OBJECT_PREFIX_RE.test(objectPrefix)) {
-      return Response.json(
-        { error: `Invalid objectPrefix: ${objectPrefix}` },
-        { status: 400 },
-      );
-    }
-    validatedBuilds.push({
-      id,
-      jobName,
-      result: (b.result as Build["result"] | undefined) ?? "FAILURE",
-      startedIso: str(b.startedIso),
-      startedMs: num(b.startedMs),
-      durationMs: num(b.durationMs),
-      prNumber: typeof b.prNumber === "number" ? b.prNumber : null,
-      prTitle: typeof b.prTitle === "string" ? b.prTitle : null,
-      prAuthor: typeof b.prAuthor === "string" ? b.prAuthor : null,
-      baseRef: str(b.baseRef),
-      objectPrefix,
-      spyglassUrl: str(b.spyglassUrl),
-    });
-  }
-
-  const cache = getCache();
-
-  // SSRF guard — validate the job name against the known catalog
-  if (!(await validateJob(jobName, repo.repo, cache, repo))) {
-    return Response.json({ error: `Unknown job: ${jobName}` }, { status: 400 });
-  }
-
-  const tasks = validatedBuilds.map((build) => async (): Promise<RunResult> => {
-    // Return cached result for immutable terminal builds
-    if (!force) {
-      const cached = await cache.get<RunResult>(keys.runResult(build.id));
-      if (cached) {
-        return cached;
-      }
-    }
-
-    const result = await analyzeBuild(build);
-
-    // Cache immutable terminal results
-    if (result.prowResult !== "PENDING") {
-      await cache.set(keys.runResult(build.id), result, TTL.IMMUTABLE);
-    }
-
-    return result;
-  });
-
   try {
+    const repo = parseRepoParam(repoSlug);
+    if (!repo) {
+      throw new HttpError(`Unknown repo "${repoSlug}"`, 400);
+    }
+
+    const JOB_NAME_RE = jobNameRE(repo);
+    const OBJECT_PREFIX_RE = objectPrefixRE(repo);
+
+    // Validate job name structure
+    if (!JOB_NAME_RE.test(jobName)) {
+      throw new HttpError("Invalid job name", 400);
+    }
+    // Validate batch size
+    if (!Array.isArray(builds) || builds.length > BATCH_CAP) {
+      throw new HttpError(
+        `builds must be an array of at most ${BATCH_CAP} items`,
+        400,
+      );
+    }
+
+    // Validate and extract each build object
+    const validatedBuilds: Build[] = [];
+    for (const raw of builds) {
+      if (!raw || typeof raw !== "object") {
+        throw new HttpError("Invalid build object", 400);
+      }
+      const b = raw as Record<string, unknown>;
+      const id = str(b.id);
+      const objectPrefix = str(b.objectPrefix);
+      if (!BUILD_ID_RE.test(id)) {
+        throw new HttpError(`Invalid buildId: ${id}`, 400);
+      }
+      // The prefix, not the job name, decides which GCS objects are read, and
+      // the result is cached forever under the build ID. Both segments must
+      // agree with the catalog-validated job and the validated ID, or a caller
+      // could pin a forged RunResult onto any build.
+      if (
+        !OBJECT_PREFIX_RE.test(objectPrefix) ||
+        objectPrefix.split("/")[4] !== jobName ||
+        objectPrefix.split("/")[5] !== id
+      ) {
+        throw new HttpError(`Invalid objectPrefix: ${objectPrefix}`, 400);
+      }
+      const result = b.result ?? "FAILURE";
+      if (!PROW_RESULTS.has(result as ProwResult)) {
+        throw new HttpError(
+          `Invalid prow result: ${JSON.stringify(result)}`,
+          400,
+        );
+      }
+      validatedBuilds.push({
+        id,
+        jobName,
+        result: result as ProwResult,
+        startedIso: str(b.startedIso),
+        startedMs: num(b.startedMs),
+        durationMs: num(b.durationMs),
+        prNumber: typeof b.prNumber === "number" ? b.prNumber : null,
+        prTitle: typeof b.prTitle === "string" ? b.prTitle : null,
+        prAuthor: typeof b.prAuthor === "string" ? b.prAuthor : null,
+        baseRef: str(b.baseRef),
+        objectPrefix,
+        spyglassUrl: str(b.spyglassUrl),
+      });
+    }
+
+    const cache = getCache();
+
+    // SSRF guard — validate the job name against the known catalog
+    if (!(await validateJob(jobName, repo.repo, cache, repo))) {
+      throw new HttpError(`Unknown job: ${jobName}`, 400);
+    }
+
+    const tasks = validatedBuilds.map(
+      (build) => () => loadRunResult(build, force),
+    );
+
     const results = await pool(tasks, CONCURRENCY);
     return Response.json({ results });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return Response.json({ error: msg }, { status: 502 });
+    return errorResponse(err);
   }
 }

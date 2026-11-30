@@ -5,6 +5,7 @@ import { pool } from "@/lib/ci/concurrency";
 import { type CrpBuild, parseCrpBuild } from "@/lib/ci/crp";
 import { loadCrpTimings } from "@/lib/ci/crpService";
 import { jobNameRE, REPOSITORIES } from "@/lib/ci/repository";
+import { errorMessage } from "@/lib/ci/params";
 
 export const maxDuration = 60;
 const BATCH_CAP = 8;
@@ -42,10 +43,9 @@ export async function POST(req: Request) {
   try {
     builds = body.builds.map((raw) => parseCrpBuild(raw, job));
   } catch (err) {
-    return Response.json(
-      { error: err instanceof Error ? err.message : String(err) },
-      { status: 400 },
-    );
+    // parseCrpBuild only ever throws an Error; errorMessage's other arm is
+    // covered by its own tests rather than duplicated here.
+    return Response.json({ error: errorMessage(err) }, { status: 400 });
   }
 
   const cache = getCache();

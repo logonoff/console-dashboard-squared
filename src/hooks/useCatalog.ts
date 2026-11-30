@@ -31,15 +31,28 @@ function useFetch<T>(key: string, url: string): FetchState<T> {
     }
     let cancelled = false;
     fetch(url)
-      .then((r) => r.json())
+      .then(async (r) => {
+        // The catalog routes answer 4xx/5xx with { error }. Accepting that
+        // body as a payload would report "not loading, nothing found" and
+        // leave the dashboard with an empty branch picker and no message.
+        const data = (await r.json()) as T & { error?: string };
+        if (!r.ok || typeof data.error === "string") {
+          throw new Error(data.error ?? `HTTP ${r.status}`);
+        }
+        return data;
+      })
       .then((data) => {
         if (!cancelled) {
-          setState({ key, payload: data as T, error: null });
+          setState({ key, payload: data, error: null });
         }
       })
       .catch((err: unknown) => {
         if (!cancelled) {
-          setState({ key, payload: null, error: String(err) });
+          setState({
+            key,
+            payload: null,
+            error: err instanceof Error ? err.message : String(err),
+          });
         }
       });
     return () => {

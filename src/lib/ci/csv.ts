@@ -5,14 +5,29 @@ function abbrev(branch: string): string {
   return branch === "main" ? "main" : branch.replace("release-", "");
 }
 
+/**
+ * Spreadsheets evaluate a cell that opens with one of these as a formula, and
+ * they do so after stripping the CSV quotes. Suite names reach the export
+ * straight from contributor-authored `describe()` text — the frontend job
+ * already has suites starting with `@` — so the leading character is escaped
+ * with an apostrophe rather than relying on quoting.
+ */
+const FORMULA_LEAD = /^[=+\-@\t\r]/;
+
 function csvCell(v: unknown): string {
-  const s =
+  const raw =
     v === null || v === undefined
       ? ""
       : typeof v === "string" || typeof v === "number"
         ? String(v)
         : JSON.stringify(v);
-  if (s.includes(",") || s.includes('"') || s.includes("\n")) {
+  const s = FORMULA_LEAD.test(raw) ? `'${raw}` : raw;
+  if (
+    s.includes(",") ||
+    s.includes('"') ||
+    s.includes("\n") ||
+    s.includes("\r")
+  ) {
     return `"${s.replaceAll('"', '""')}"`;
   }
   return s;

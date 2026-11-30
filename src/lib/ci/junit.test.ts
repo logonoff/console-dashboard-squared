@@ -1,13 +1,15 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { caseResult, suiteResult } from "@/testing/fixtures";
 import { aggregate } from "./aggregate";
 import { JUNIT_RE } from "./artifacts";
 import { branchToJiraVersion } from "./devVersion";
-import { parseJunit } from "./junit";
+import { mergeSuitesByName, parseJunit } from "./junit";
 import { REPOSITORIES } from "./repository";
 import type {
   Build,
+  CaseResult,
   JobRef,
   RunResult,
   SuiteResult,
@@ -241,6 +243,270 @@ describe("parseJunit — junit_operator (ci-operator step graph)", () => {
     const sg = suites.find((s) => s.name === "step graph");
     expect(sg).toBeDefined();
     expect(sg!.origin).toBe("ci-operator");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// <failure> / <error> bodies
+// ---------------------------------------------------------------------------
+
+function oneCase(inner: string): string {
+  return (
+    `<?xml version="1.0" encoding="UTF-8"?><testsuites>` +
+    `<testsuite name="s" tests="1">` +
+    `<testcase name="c" classname="k" time="2.5">${inner}</testcase>` +
+    `</testsuite></testsuites>`
+  );
+}
+
+function parsedCase(inner: string): CaseResult {
+  const { suites } = parseJunit(oneCase(inner));
+  return suites[0].cases[0];
+}
+
+describe("failure and error body extraction", () => {
+  it("reads a plain-text body (gotestsum, junit_operator)", () => {
+    const c = parsedCase(
+      '<failure type="AssertionError">expected true, got false</failure>',
+    );
+    expect(c.outcome).toBe("fail");
+    expect(c.failureType).toBe("AssertionError");
+    expect(c.failureMessage).toBe("expected true, got false");
+  });
+
+  it("reads a plain-text body from an element with no attributes", () => {
+    // fast-xml-parser collapses an attribute-less element carrying text to a
+    // bare string, so the node is not an object and has no "#text" key.
+    const c = parsedCase("<failure>expected true, got false</failure>");
+    expect(c.outcome).toBe("fail");
+    expect(c.failureType).toBeNull();
+    expect(c.failureMessage).toBe("expected true, got false");
+  });
+
+  it("reads a plain-text <error> body from an element with no attributes", () => {
+    const c = parsedCase("<error>panic: assignment to nil map</error>");
+    expect(c.outcome).toBe("fail");
+    expect(c.failureType).toBe("error");
+    expect(c.failureMessage).toBe("panic: assignment to nil map");
+  });
+
+  it("treats a whitespace-only attribute-less body as absent", () => {
+    const c = parsedCase("<failure>   </failure>");
+    expect(c.failureMessage).toBeNull();
+  });
+
+  it("reads a CDATA body (playwright, jest)", () => {
+    const c = parsedCase(
+      '<failure type="Error"><![CDATA[Timed out 5000ms waiting]]></failure>',
+    );
+    expect(c.failureMessage).toBe("Timed out 5000ms waiting");
+  });
+
+  it("joins several CDATA sections of one element", () => {
+    const c = parsedCase(
+      "<failure><![CDATA[first]]><![CDATA[second]]></failure>",
+    );
+    expect(c.failureMessage).toBe("firstsecond");
+    expect(c.failureType).toBeNull();
+  });
+
+  it("treats several whitespace-only CDATA sections as an absent body", () => {
+    const c = parsedCase(
+      '<failure message="m"><![CDATA[ ]]><![CDATA[\t]]></failure>',
+    );
+    expect(c.failureMessage).toBe("m");
+  });
+
+  it("falls back to the message attribute when the body is empty", () => {
+    const c = parsedCase(
+      '<failure type="T" message="element is not visible"></failure>',
+    );
+    expect(c.failureMessage).toBe("element is not visible");
+  });
+
+  it("treats a whitespace-only CDATA body as absent", () => {
+    const c = parsedCase('<failure type="T"><![CDATA[   ]]></failure>');
+    expect(c.failureMessage).toBeNull();
+  });
+
+  it("leaves the message null when body and attribute are both absent", () => {
+    const c = parsedCase("<failure/>");
+    expect(c.outcome).toBe("fail");
+    expect(c.failureType).toBeNull();
+    expect(c.failureMessage).toBeNull();
+  });
+
+  it("drops a body made only of ANSI colour codes", () => {
+    const c = parsedCase('<failure type="T">\u001B[31m\u001B[0m</failure>');
+    expect(c.failureMessage).toBeNull();
+  });
+
+  it("normalises line endings and truncates to 300 characters", () => {
+    const body = `line1\r\n\r\n\r\n${"x".repeat(400)}`;
+    const c = parsedCase(`<failure><![CDATA[${body}]]></failure>`);
+    expect(c.failureMessage).toHaveLength(300);
+    expect(c.failureMessage?.slice(0, 8)).toBe("line1\n\nx");
+  });
+
+  it("counts <error> as a failure and defaults its type", () => {
+    const c = parsedCase(
+      '<error message="run failed">panic: assignment to nil map</error>',
+    );
+    expect(c.outcome).toBe("fail");
+    expect(c.failureType).toBe("error");
+    expect(c.failureMessage).toBe("panic: assignment to nil map");
+  });
+
+  it("keeps an <error> type and falls back to its message attribute", () => {
+    const c = parsedCase(
+      '<error type="Timeout" message="deadline exceeded"></error>',
+    );
+    expect(c.failureType).toBe("Timeout");
+    expect(c.failureMessage).toBe("deadline exceeded");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Same-named <testsuite> elements
+// ---------------------------------------------------------------------------
+
+describe("merging <testsuite> elements that share a name", () => {
+  it("leaves no duplicate suite names in the frontend jest fixture", () => {
+    const { suites } = parseJunit(load("junit-frontend.xml"));
+    expect(new Set(suites.map((s) => s.name)).size).toBe(suites.length);
+    expect(suites).toHaveLength(563);
+  });
+
+  it("keeps a failure recorded in the second element of a shared name", () => {
+    const xml =
+      `<?xml version="1.0" encoding="UTF-8"?><testsuites>` +
+      `<testsuite name="dup" tests="1"><testcase name="a"><skipped/></testcase></testsuite>` +
+      `<testsuite name="dup" tests="1"><testcase name="b">` +
+      `<failure type="T">boom</failure></testcase></testsuite>` +
+      `</testsuites>`;
+    const { suites } = parseJunit(xml);
+    expect(suites).toHaveLength(1);
+    expect(suites[0].cases.map((c) => c.name)).toStrictEqual(["a", "b"]);
+    expect(suites[0].counts).toStrictEqual({
+      total: 2,
+      passed: 0,
+      failed: 1,
+      skipped: 1,
+      flaked: 0,
+    });
+    expect(suites[0].ran).toBe(true);
+  });
+
+  it("recomputes counts and ran over the union of cases", () => {
+    const merged = mergeSuitesByName([
+      suiteResult({
+        name: "dup",
+        cases: [caseResult({ name: "a", outcome: "skip" })],
+      }),
+      suiteResult({
+        name: "dup",
+        file: "frontend/a.spec.ts",
+        cases: [caseResult({ name: "b", outcome: "pass", flaked: true })],
+      }),
+      suiteResult({ name: "other" }),
+    ]);
+    expect(merged).toHaveLength(2);
+    expect(merged[0].file).toBe("frontend/a.spec.ts");
+    expect(merged[0].ran).toBe(true);
+    expect(merged[0].counts).toStrictEqual({
+      total: 2,
+      passed: 1,
+      failed: 0,
+      skipped: 1,
+      flaked: 1,
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Cypress / Mocha Root Suite placeholder
+// ---------------------------------------------------------------------------
+
+describe("cypress Root Suite placeholder handling", () => {
+  it("carries the spec path from the placeholder onto the following suite", () => {
+    const { suites } = parseJunit(load("junit-cypress.xml"));
+    expect(suites.map((s) => s.name)).toStrictEqual(["Helm release"]);
+    expect(suites[0].file).toBe("features/helm-release.feature");
+  });
+
+  it("prefers a suite's own file attribute over the placeholder's", () => {
+    const xml =
+      `<?xml version="1.0" encoding="UTF-8"?><testsuites>` +
+      `<testsuite name="Root Suite" tests="0" file="features/a.feature"></testsuite>` +
+      `<testsuite name="own" tests="1" file="features/b.feature">` +
+      `<testcase name="c"/></testsuite></testsuites>`;
+    const { suites } = parseJunit(xml);
+    expect(suites[0].file).toBe("features/b.feature");
+  });
+
+  it("drops a placeholder with an unparseable test count and carries no path", () => {
+    const xml =
+      `<?xml version="1.0" encoding="UTF-8"?><testsuites>` +
+      `<testsuite name="Root Suite" tests="not-a-number"></testsuite>` +
+      `<testsuite name="after" tests="1"><testcase name="c"/></testsuite>` +
+      `</testsuites>`;
+    const { suites } = parseJunit(xml);
+    expect(suites.map((s) => s.name)).toStrictEqual(["after"]);
+    expect(suites[0].file).toBeNull();
+  });
+
+  it("keeps a Root Suite that actually holds test cases", () => {
+    const xml =
+      `<?xml version="1.0" encoding="UTF-8"?><testsuites>` +
+      `<testsuite name="Root Suite" tests="1"><testcase name="c"/></testsuite>` +
+      `</testsuites>`;
+    const { suites } = parseJunit(xml);
+    expect(suites.map((s) => s.name)).toStrictEqual(["Root Suite"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Document shapes
+// ---------------------------------------------------------------------------
+
+describe("parseJunit on unusual document shapes", () => {
+  it("accepts a bare <testsuite> root and flags it unwrapped", () => {
+    const { suites, unwrapped } = parseJunit(
+      `<?xml version="1.0" encoding="UTF-8"?><testsuite name="bare" tests="1">` +
+        `<testcase name="c"/></testsuite>`,
+    );
+    expect(unwrapped).toBe(true);
+    expect(suites.map((s) => s.name)).toStrictEqual(["bare"]);
+  });
+
+  it("returns nothing for a document without junit elements", () => {
+    expect(parseJunit("<coverage/>")).toStrictEqual({
+      suites: [],
+      unwrapped: false,
+    });
+  });
+
+  it("returns nothing for an empty <testsuites> element", () => {
+    expect(parseJunit("<testsuites/>")).toStrictEqual({
+      suites: [],
+      unwrapped: false,
+    });
+  });
+
+  it("returns nothing when the XML cannot be parsed", () => {
+    expect(parseJunit("<testsuites")).toStrictEqual({
+      suites: [],
+      unwrapped: false,
+    });
+  });
+
+  it("keeps a <testsuite> that holds no test cases", () => {
+    const { suites } = parseJunit(
+      `<testsuites><testsuite name="empty" tests="0"/></testsuites>`,
+    );
+    expect(suites).toHaveLength(1);
+    expect(suites[0].cases).toStrictEqual([]);
+    expect(suites[0].ran).toBe(false);
   });
 });
 

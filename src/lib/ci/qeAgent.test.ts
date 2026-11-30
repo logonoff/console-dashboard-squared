@@ -115,6 +115,46 @@ describe("QE-agent manifest parsing", () => {
     expect(parsed.schemaVersion).toBeNull();
   });
 
+  it.each([null, "not an object", 42])(
+    "degrades a non-object manifest to empty defaults: %j",
+    (json) => {
+      const parsed = parseQeAgentResult(json);
+      expect(parsed.classification).toStrictEqual([]);
+      expect(parsed.targets).toStrictEqual([]);
+      expect(parsed.jobName).toBeNull();
+      expect(parsed.historyStatus).toBeNull();
+    },
+  );
+
+  it("labels incomplete classification entries", () => {
+    const parsed = parseQeAgentResult({
+      classification: [{ spec: "a.spec.ts", observed_flaky: "yes" }],
+    });
+    expect(parsed.classification).toStrictEqual([
+      {
+        classification: "unknown",
+        name: "(unnamed)",
+        observedFlaky: false,
+        project: null,
+        spec: "a.spec.ts",
+      },
+    ]);
+  });
+
+  it("drops target entries that are not objects or carry no spec", () => {
+    const parsed = parseQeAgentResult({
+      targets: [
+        "garbage",
+        null,
+        { name: "no spec" },
+        { name: "t", project: "console", spec: "b.spec.ts" },
+      ],
+    });
+    expect(parsed.targets).toStrictEqual([
+      { name: "t", project: "console", spec: "b.spec.ts" },
+    ]);
+  });
+
   it("drops classification entries without a spec and tolerates garbage", () => {
     const parsed = parseQeAgentResult({
       classification: [
@@ -187,6 +227,18 @@ describe("QE-agent artifact download", () => {
     expect(artifacts?.patchPath).toBeNull();
     expect(artifacts?.patchContent).toBeNull();
     expect(gcsGetText).toHaveBeenCalledTimes(2); // manifest + analysis only
+  });
+
+  it("omits the analysis when the listing has no analysis markdown", async () => {
+    vi.mocked(gcsGetText).mockImplementation((p: string) =>
+      Promise.resolve(p === MANIFEST ? manifestJson : patchText),
+    );
+    const listing = fullListing.filter((n) => n !== ANALYSIS);
+    const artifacts = await fetchQeAgentArtifacts(listing);
+    expect(artifacts?.analysisPath).toBeNull();
+    expect(artifacts?.analysisMd).toBeNull();
+    expect(artifacts?.patchContent).toBe(patchText);
+    expect(gcsGetText).toHaveBeenCalledTimes(2); // manifest + patch only
   });
 
   it("omits the evidence directory when no evidence objects exist", async () => {

@@ -38,59 +38,81 @@
 import { getCache } from "@/lib/cache";
 import { keys, TTL } from "@/lib/cache/keys";
 import { aggregate } from "@/lib/ci/aggregate";
-import { analyzeBuild } from "@/lib/ci/analyze";
 import { fetchCatalog } from "@/lib/ci/catalog";
 import { pool } from "@/lib/ci/concurrency";
 import { AGGREGATE_BRANCH } from "@/lib/ci/constants";
 import { resolveDevVersion } from "@/lib/ci/devVersion";
+import {
+  booleanParam,
+  errorResponse,
+  HttpError,
+  integerParam,
+  positiveIntEnv,
+} from "@/lib/ci/params";
 import { fetchBuildsInWindow } from "@/lib/ci/prow";
 import {
   aggregateJobPattern,
   jobNameRE,
   parseRepoParam,
+  type Repository,
 } from "@/lib/ci/repository";
-import type { Build, JobRef, RunResult } from "@/lib/ci/types";
+import { loadRunResult } from "@/lib/ci/runService";
+import type { Build, JobRef } from "@/lib/ci/types";
 import { generateBulkTriagePrompt } from "@/lib/jira/bulkPrompt";
 
 export const maxDuration = 60;
 
-const CONCURRENCY = Number(process.env.CI_MAX_CONCURRENCY ?? "6");
+const CONCURRENCY = positiveIntEnv(process.env.CI_MAX_CONCURRENCY, 6);
 const SUFFIX_RE = /^[a-z0-9][a-z0-9-]*[a-z0-9]$/;
 
-export async function GET(req: Request) {
-  const url = new URL(req.url);
-  const jobParam = url.searchParams.get("job");
-  const suffixParam = url.searchParams.get("suffix");
-  const daysRaw = Number(url.searchParams.get("days") ?? "14");
-  const days = Math.max(1, Math.min(90, daysRaw));
-  const force = url.searchParams.get("force") === "1";
+/**
+ * Which of the two mutually exclusive selectors the caller supplied.
+ * Resolved before any upstream call so an invalid request costs no fetches.
+ */
+type Selector =
+  | { mode: "aggregate"; suffix: string }
+  | { mode: "single"; job: string };
+
+function parseSelector(params: URLSearchParams, repo: Repository): Selector {
+  const job = params.get("job");
+  const suffix = params.get("suffix");
+  if (job && suffix) {
+    throw new HttpError("Provide only one of job or suffix, not both", 400);
+  }
+  if (suffix) {
+    if (!SUFFIX_RE.test(suffix)) {
+      throw new HttpError("Invalid suffix", 400);
+    }
+    return { mode: "aggregate", suffix };
+  }
+  if (job) {
+    if (!jobNameRE(repo).test(job)) {
+      throw new HttpError("Invalid job name", 400);
+    }
+    return { mode: "single", job };
+  }
+  throw new HttpError(
+    "Provide either ?job=<full-job-name> or ?suffix=<job-suffix>",
+    400,
+  );
+}
+
+async function buildPrompt(url: URL): Promise<Response> {
+  const days = integerParam(url.searchParams, "days", 14, 1, 90);
+  const force = booleanParam(url.searchParams, "force");
   const options = {
-    showLowSample: url.searchParams.get("showLowSample") === "1",
-    showCiSteps: url.searchParams.get("showCiSteps") === "1",
-    qeFixesOnly: url.searchParams.get("qeFixesOnly") === "1",
+    showLowSample: booleanParam(url.searchParams, "showLowSample"),
+    showCiSteps: booleanParam(url.searchParams, "showCiSteps"),
+    qeFixesOnly: booleanParam(url.searchParams, "qeFixesOnly"),
   };
 
   const repoSlug = url.searchParams.get("repo") ?? "";
   const repo = parseRepoParam(repoSlug);
   if (!repo) {
-    return Response.json(
-      { error: `Unknown repo "${repoSlug}"` },
-      { status: 400 },
-    );
+    throw new HttpError(`Unknown repo "${repoSlug}"`, 400);
   }
 
-  if (!jobParam && !suffixParam) {
-    return Response.json(
-      { error: "Provide either ?job=<full-job-name> or ?suffix=<job-suffix>" },
-      { status: 400 },
-    );
-  }
-  if (jobParam && suffixParam) {
-    return Response.json(
-      { error: "Provide only one of job or suffix, not both" },
-      { status: 400 },
-    );
-  }
+  const selector = parseSelector(url.searchParams, repo);
 
   const cache = getCache();
   const branches = await cache.getOrLoad(
@@ -102,37 +124,26 @@ export async function GET(req: Request) {
   let jobRefs: JobRef[];
   let effectiveJob: JobRef;
 
-  if (suffixParam) {
-    if (!SUFFIX_RE.test(suffixParam)) {
-      return Response.json({ error: "Invalid suffix" }, { status: 400 });
-    }
+  if (selector.mode === "aggregate") {
+    const { suffix } = selector;
     jobRefs = branches.flatMap((b) =>
-      b.jobs.filter((j) => j.suffix === suffixParam),
+      b.jobs.filter((j) => j.suffix === suffix),
     );
     if (jobRefs.length === 0) {
-      return Response.json(
-        { error: `No jobs found with suffix: ${suffixParam}` },
-        { status: 404 },
-      );
+      throw new HttpError(`No jobs found with suffix: ${suffix}`, 404);
     }
     effectiveJob = {
       branch: AGGREGATE_BRANCH,
-      suffix: suffixParam,
-      name: aggregateJobPattern(repo, suffixParam),
+      suffix,
+      name: aggregateJobPattern(repo, suffix),
       lastRunIso: null,
     };
   } else {
-    if (!jobNameRE(repo).test(jobParam ?? "")) {
-      return Response.json({ error: "Invalid job name" }, { status: 400 });
-    }
     const found = branches
       .flatMap((b) => b.jobs)
-      .find((j) => j.name === jobParam);
+      .find((j) => j.name === selector.job);
     if (!found) {
-      return Response.json(
-        { error: `Unknown job: ${jobParam}` },
-        { status: 400 },
-      );
+      throw new HttpError(`Unknown job: ${selector.job}`, 400);
     }
     jobRefs = [found];
     effectiveJob = found;
@@ -148,20 +159,10 @@ export async function GET(req: Request) {
   const allBuilds: Build[] = buildArrays.flat();
 
   // Analyze all builds with bounded concurrency, respecting the immutable cache
-  const tasks = allBuilds.map((build) => async (): Promise<RunResult> => {
-    if (!force) {
-      const cached = await cache.get<RunResult>(keys.runResult(build.id));
-      if (cached) {
-        return cached;
-      }
-    }
-    const result = await analyzeBuild(build);
-    if (result.prowResult !== "PENDING") {
-      await cache.set(keys.runResult(build.id), result, TTL.IMMUTABLE);
-    }
-    return result;
-  });
-  const runs = await pool(tasks, CONCURRENCY);
+  const runs = await pool(
+    allBuilds.map((build) => () => loadRunResult(build, force)),
+    CONCURRENCY,
+  );
 
   const analysis = aggregate(effectiveJob, allBuilds, runs, days, repo);
 
@@ -172,7 +173,7 @@ export async function GET(req: Request) {
   );
 
   const prompt = generateBulkTriagePrompt(analysis, devVersion, repo, options);
-  const slug = suffixParam ?? effectiveJob.suffix;
+  const slug = effectiveJob.suffix;
   const filename = `bulk-triage-${slug}-${days}d.md`;
 
   return new Response(prompt, {
@@ -181,4 +182,13 @@ export async function GET(req: Request) {
       "Content-Disposition": `inline; filename="${filename}"`,
     },
   });
+}
+
+export async function GET(req: Request) {
+  const url = new URL(req.url);
+  try {
+    return await buildPrompt(url);
+  } catch (err) {
+    return errorResponse(err);
+  }
 }

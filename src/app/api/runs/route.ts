@@ -1,6 +1,12 @@
 import { getCache } from "@/lib/cache";
 import { hourBucket, keys, TTL } from "@/lib/cache/keys";
 import { fetchCatalog } from "@/lib/ci/catalog";
+import {
+  booleanParam,
+  errorResponse,
+  HttpError,
+  integerParam,
+} from "@/lib/ci/params";
 import { fetchBuildsInWindow } from "@/lib/ci/prow";
 import { jobNameRE, parseRepoParam } from "@/lib/ci/repository";
 
@@ -23,35 +29,31 @@ async function isKnownJob(
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
-  const jobName = url.searchParams.get("job") ?? "";
-  const daysRaw = Number(url.searchParams.get("days") ?? "14");
-  const days = Math.max(1, Math.min(90, daysRaw));
-  const force = url.searchParams.get("force") === "1";
-
-  const repoSlug = url.searchParams.get("repo") ?? "";
-  const repo = parseRepoParam(repoSlug);
-  if (!repo) {
-    return Response.json(
-      { error: `Unknown repo "${repoSlug}"` },
-      { status: 400 },
-    );
-  }
-
-  if (!jobNameRE(repo).test(jobName)) {
-    return Response.json({ error: "Invalid job name" }, { status: 400 });
-  }
-
-  const cache = getCache();
-
-  if (!(await isKnownJob(jobName, repo.repo, cache, repo))) {
-    return Response.json({ error: `Unknown job: ${jobName}` }, { status: 400 });
-  }
-
-  const nowMs = Date.now();
-  const cutoffMs = nowMs - days * 24 * 60 * 60 * 1000;
-  const bucket = hourBucket(cutoffMs);
-
   try {
+    const jobName = url.searchParams.get("job") ?? "";
+    const days = integerParam(url.searchParams, "days", 14, 1, 90);
+    const force = booleanParam(url.searchParams, "force");
+
+    const repoSlug = url.searchParams.get("repo") ?? "";
+    const repo = parseRepoParam(repoSlug);
+    if (!repo) {
+      throw new HttpError(`Unknown repo "${repoSlug}"`, 400);
+    }
+
+    if (!jobNameRE(repo).test(jobName)) {
+      throw new HttpError("Invalid job name", 400);
+    }
+
+    const cache = getCache();
+
+    if (!(await isKnownJob(jobName, repo.repo, cache, repo))) {
+      throw new HttpError(`Unknown job: ${jobName}`, 400);
+    }
+
+    const nowMs = Date.now();
+    const cutoffMs = nowMs - days * 24 * 60 * 60 * 1000;
+    const bucket = hourBucket(cutoffMs);
+
     const result = await cache.getOrLoad(
       keys.runs(jobName, days, bucket),
       TTL.RUNS,
@@ -67,7 +69,6 @@ export async function GET(req: Request) {
     );
     return Response.json(result);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return Response.json({ error: msg }, { status: 502 });
+    return errorResponse(err);
   }
 }

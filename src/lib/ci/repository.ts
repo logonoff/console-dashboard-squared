@@ -43,10 +43,12 @@ export const REPOSITORIES: Record<string, Repository> = {
  * Returns null if the slug is not in REPOSITORIES.
  */
 export function parseRepoParam(slug: string | null): Repository | null {
-  if (!slug) {
+  // hasOwn, not a bare index: `?repo=constructor` would otherwise resolve to
+  // an inherited Object.prototype member and be treated as a known repo.
+  if (!slug || !Object.hasOwn(REPOSITORIES, slug)) {
     return null;
   }
-  return REPOSITORIES[slug] ?? null;
+  return REPOSITORIES[slug];
 }
 
 // ---------------------------------------------------------------------------

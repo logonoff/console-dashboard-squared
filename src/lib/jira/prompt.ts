@@ -10,6 +10,7 @@ import type { Repository } from "@/lib/ci/repository";
 import type { Analysis, DevVersionResult, SuiteStat } from "@/lib/ci/types";
 import { JIRA } from "./constants";
 import { qeFixStepInstructions, renderQePatchFacts } from "./qePrompt";
+import { jiraVersionVariants, UNRESOLVED_VERSION } from "./versions";
 
 export interface PromptInput {
   analysis: Analysis;
@@ -21,11 +22,24 @@ export interface PromptInput {
   nowIso?: string;
 }
 
+/**
+ * Make a value safe inside a markdown table cell that is also a code span.
+ *
+ * Backticks become apostrophes: an unescaped one closes the span early, so the
+ * rest of the value renders as body text and the escaped pipe after it shows
+ * up literally as `\|`. Pipes become `\|` so the cell cannot split the row.
+ */
 function escapeTableCell(s: string): string {
   return s
+    .replaceAll("`", "'")
     .replaceAll("|", String.raw`\|`)
     .replaceAll(/\r?\n/g, " ")
     .slice(0, 160);
+}
+
+/** Escape a value rendered inside a code span outside a table (no length cap). */
+function escapeCodeSpan(s: string): string {
+  return s.replaceAll("`", "'").replaceAll(/\r?\n/g, " ");
 }
 
 function pct(rate: number): number {
@@ -80,11 +94,11 @@ export function generateBugPrompt(input: PromptInput): {
   const nowIso = input.nowIso ?? new Date().toISOString();
   const { job } = analysis;
 
-  const jiraVer = jiraVersion(input);
-  // e.g. "5.0" → short; "5.0.z" → z variant
-  const versionShort = jiraVer?.replace(/\.\d+$/, "") ?? "⚠️ SET MANUALLY";
-  const versionZ = versionShort ? `${versionShort}.z` : "⚠️ SET MANUALLY";
-  const version = jiraVer ?? "⚠️ SET MANUALLY";
+  const {
+    version,
+    short: versionShort,
+    z: versionZ,
+  } = jiraVersionVariants(jiraVersion(input), UNRESOLVED_VERSION);
 
   const suiteSearchToken = path.posix.basename(suite.searchTerm);
   const summaryTitle = `[ci-watcher]: ${job.branch} - ${suite.name} has ${pct(suite.failureRate)}% failure rate`;
@@ -103,7 +117,10 @@ export function generateBugPrompt(input: PromptInput): {
     };
   });
 
-  const excludedTotal = analysis.counts.excluded + analysis.counts.noArtifact;
+  const excludedTotal =
+    analysis.counts.excluded +
+    analysis.counts.noArtifact +
+    analysis.counts.errored;
 
   const narrowQ = narrowJql(component.name, {
     suiteSearchToken,
@@ -121,7 +138,7 @@ export function generateBugPrompt(input: PromptInput): {
             `  - \`${escapeTableCell(m.message)}\` (${m.type ?? "failure"}) × ${m.count}`,
         )
         .join("\n");
-      return `- \`${tc.name}\` — failed in ${tc.failedIn}/${suite.appearedIn} runs\n${msgs}`;
+      return `- \`${escapeCodeSpan(tc.name)}\` — failed in ${tc.failedIn}/${suite.appearedIn} runs\n${msgs}`;
     })
     .join("\n");
 
@@ -185,7 +202,7 @@ Use ONLY the facts below — do not invent data, do not guess a root cause.
 | Repo | \`${repo.repo}\` |
 | Branch | \`${job.branch}\` |
 | Prow job | \`${job.name}\` |
-| Test suite | \`${suite.name}\` |
+| Test suite | \`${escapeTableCell(suite.name)}\` |
 | Window | last ${analysis.windowDays} days (${analysis.windowStartIso} → ${analysis.windowEndIso}) |
 | Builds in window | ${analysis.counts.total} |
 | Builds analyzed (SUCCESS/FAILURE with junit) | ${analysis.counts.analyzed} |

@@ -13,7 +13,12 @@ import {
   isCiStepSuite,
   isLowSampleSuite,
 } from "@/lib/ci/suiteFilters";
-import type { Analysis, DevVersionResult, SuiteStat } from "@/lib/ci/types";
+import type {
+  Analysis,
+  DevVersionResult,
+  QeAgentSuiteRun,
+  SuiteStat,
+} from "@/lib/ci/types";
 import { JIRA } from "./constants";
 import {
   QE_PATCH_INLINE_LIMIT,
@@ -21,6 +26,7 @@ import {
   qeVerificationText,
   renderQePatchFacts,
 } from "./qePrompt";
+import { jiraVersionVariants } from "./versions";
 
 const UNHEALTHY_THRESHOLD = 0.1;
 
@@ -74,6 +80,19 @@ function abbrev(branch: string): string {
   return branch === "main" ? "main" : branch.replace("release-", "");
 }
 
+/** Branch version as an integer tuple; non-release names sort last. */
+function branchTuple(branch: string): [number, number] {
+  const m = /^release-(?<major>\d+)\.(?<minor>\d+)$/.exec(branch);
+  return m?.groups
+    ? [Number(m.groups.major), Number(m.groups.minor)]
+    : [-1, -1];
+}
+
+/** A suite's QE-agent runs, empty when the suite has none. */
+function qeAgentRuns(suite: SuiteStat): QeAgentSuiteRun[] {
+  return suite.qeAgent?.runs ?? [];
+}
+
 function escMd(s: string): string {
   return s.replaceAll("|", String.raw`\|`).replaceAll("`", "'");
 }
@@ -103,8 +122,11 @@ export function generateBulkTriagePrompt(
     : (branchToJiraVersion(job.branch, devVersion) ?? null);
   const versionStr =
     jiraVer ?? "⚠️ DETERMINE PER BRANCH (see Branch(es) column)";
-  const versionShort = jiraVer ? jiraVer.replace(/\.\d+$/, "") : "⚠️";
-  const versionZ = jiraVer ? `${versionShort}.z` : "⚠️";
+  const {
+    version: versionFull,
+    short: versionShort,
+    z: versionZ,
+  } = jiraVersionVariants(jiraVer, "⚠️");
 
   const actionable = actionableSuites(analysis, options);
 
@@ -119,7 +141,7 @@ export function generateBulkTriagePrompt(
         jobName: job.name,
         windowDays,
       });
-      const qePatchRuns = (s.qeAgent?.runs ?? []).filter((r) => r.hasPatch);
+      const qePatchRuns = qeAgentRuns(s).filter((r) => r.hasPatch);
       const qeCell =
         qePatchRuns.length > 0
           ? `${qePatchRuns.length} patch run(s) (${[
@@ -159,23 +181,21 @@ export function generateBulkTriagePrompt(
       for (const branch of suite.branches) {
         if (!seen.has(branch)) {
           seen.add(branch);
-          const ver =
-            branchToJiraVersion(branch, devVersion) ?? "⚠️ resolve manually";
-          const short = ver.startsWith("⚠️")
-            ? "⚠️"
-            : ver.endsWith(".z")
-              ? ver.slice(0, -2) // "5.0.z" → "5.0"
-              : ver.replace(/\.\d+$/, ""); // "5.1.0" → "5.1"
+          const resolved = branchToJiraVersion(branch, devVersion);
+          const variants = jiraVersionVariants(resolved, "⚠️ resolve manually");
           branchVersionRows.push({
             branch,
             abbr: abbrev(branch),
-            jiraVer: ver,
-            jiraVerShort: short,
-            jiraVerZ: short.startsWith("⚠️") ? "⚠️" : `${short}.z`,
+            jiraVer: variants.version,
+            jiraVerShort: resolved === null ? "⚠️" : variants.short,
+            jiraVerZ: resolved === null ? "⚠️" : variants.z,
           });
         }
       }
     }
+    // Integer tuples, not localeCompare: "release-4.9" sorts above
+    // "release-4.20" as a string, and the step below this table tells the
+    // agent to read the highest-numbered release branch off it.
     branchVersionRows.sort((a, b) => {
       if (a.branch === "main") {
         return -1;
@@ -183,7 +203,9 @@ export function generateBulkTriagePrompt(
       if (b.branch === "main") {
         return 1;
       }
-      return b.branch.localeCompare(a.branch);
+      const [aMaj, aMin] = branchTuple(a.branch);
+      const [bMaj, bMin] = branchTuple(b.branch);
+      return bMaj - aMaj || bMin - aMin || b.branch.localeCompare(a.branch);
     });
   }
 
@@ -214,8 +236,13 @@ export function generateBulkTriagePrompt(
       `using the suite's primary branch (see multi-branch naming rule in Decision rules).`
     : `project = OCPBUGS AND issuetype = Bug AND component = "${component.name}"\n` +
       `  AND text ~ "<suite-basename>"\n` +
-      `  AND affectedVersion in ("${jiraVer}", "${versionShort}", "${versionZ}")\n` +
+      `  AND affectedVersion in ("${versionFull}", "${versionShort}", "${versionZ}")\n` +
       `  AND status not in (Closed, "Release Pending") ORDER BY created DESC`;
+
+  // `versions` is a required create field, so it must never serialise as null.
+  const createFieldVersion = isAggregate
+    ? "<JIRA_VER from mapping above>"
+    : (jiraVer ?? "⚠️ SET MANUALLY");
 
   const additionalFields = JSON.stringify(
     {
@@ -223,12 +250,8 @@ export function generateBulkTriagePrompt(
         accountId: "<resolve with atlassianUserInfo — once per session>",
       },
       components: [{ name: component.name }],
-      versions: [
-        { name: isAggregate ? "<JIRA_VER from mapping above>" : jiraVer },
-      ],
-      [JIRA.fields.targetVersion]: [
-        { name: isAggregate ? "<JIRA_VER from mapping above>" : jiraVer },
-      ],
+      versions: [{ name: createFieldVersion }],
+      [JIRA.fields.targetVersion]: [{ name: createFieldVersion }],
       [JIRA.fields.releaseBlocker]: { value: "Rejected" },
       labels: [JIRA.labels.automated, JIRA.labels.ciWatch],
     },
@@ -247,7 +270,8 @@ export function generateBulkTriagePrompt(
         `Per suite, the first ${QE_PATCH_INLINE_LIMIT} distinct patches are inlined as diffs; further distinct patches are linked only.\n\n${qeSuites
           .map((s) => {
             const row = actionable.indexOf(s) + 1;
-            const patchRuns = (s.qeAgent?.runs ?? []).filter((r) => r.hasPatch);
+            // qeSuites is filtered on patchRuns > 0, so qeAgent is present.
+            const patchRuns = qeAgentRuns(s).filter((r) => r.hasPatch);
             return `### Row ${row} — \`${escMd(s.name)}\`\n\n${renderQePatchFacts(
               patchRuns,
               `Fix patches were proposed for this suite in **${patchRuns.length}** run(s) of this window.`,

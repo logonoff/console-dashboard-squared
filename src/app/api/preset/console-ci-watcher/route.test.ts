@@ -96,6 +96,13 @@ describe("console-ci-watcher preset", () => {
     await expect(res.text()).resolves.toBe(PROMPT);
   });
 
+  it("omits the chart section when the graph route throws", async () => {
+    crpGraphGET.mockRejectedValue(new Error("echarts unavailable"));
+    const res = await GET(presetRequest());
+    expect(res.status).toBe(200);
+    await expect(res.text()).resolves.toBe(PROMPT);
+  });
+
   it("omits the chart section when the graph returns non-SVG", async () => {
     crpGraphGET.mockResolvedValue(okPromptResponse());
     const res = await GET(presetRequest());

@@ -81,6 +81,8 @@ src/
       aggregate.ts       RunResult[] → SuiteStat[] + matrix cells + denominators + QE-agent join
       suiteFilters.ts    Shared suite-visibility rules (low-sample & healthy, ci-operator steps, QE fixes) — single source for views and bulk prompt
       links.ts           dptools / spyglass / JQL / GCS object URL builders
+      params.ts          Query-param and env validation shared by the route handlers (HttpError, integerParam, booleanParam, positiveIntEnv, errorResponse)
+      runService.ts      Shared run-result fetch/cache policy; only complete, error-free runs are cached immutably
       concurrency.ts     Bounded async worker pool
       __fixtures__/      Real junit XML files from live builds (test fixtures)
     cache/
@@ -91,6 +93,7 @@ src/
     jira/
       constants.ts       OCPBUGS field IDs, component IDs, version mapping
       prompt.ts          Deterministic markdown bug-triage prompt generator
+      versions.ts        JQL version variants (X.Y.0 / X.Y.z / bare X.Y) shared by both prompts
       bulkPrompt.ts      Bulk triage prompt (suites ≥ 10% unhealthy + ControlBar filter switches via `actionableSuites`)
       qePrompt.ts        Shared QE-agent patch aggregation for prompts (dedup, inline ≤3, links)
   components/
@@ -114,22 +117,27 @@ src/
     useCatalog.ts
     useRunAnalysis.ts    Client fan-out, progress, abort, force-refresh
     useCrpTimings.ts     Timing-only fan-out, abort, force-refresh; no junit scan
-    hookTestUtils.ts     Minimal renderHook harness (react-dom + act); hook tests run under jsdom via a per-file docblock
+  testing/
+    render.ts            Minimal render/renderHook harness (react-dom + act) + DOM query helpers; component and hook tests opt into jsdom via a per-file `// @vitest-environment jsdom` docblock
+    fixtures.ts          Typed domain fixture factories (build, suiteResult, suiteStat, analysis, …)
+    setup.ts             Global vitest setup — ResizeObserver/IntersectionObserver stubs jsdom lacks
 ```
 
 ## Critical design decisions
 
 ### junit discovery — JUNIT_RE, no path assumptions
 
-Ported verbatim from `openshift/ci-search` (`testgrid/util/gcs/read.go:141`):
+The filter is the one prow's own spyglass junit lens uses, which is broader than ci-search's:
 
 ```ts
-export const JUNIT_RE = /.+\/junit((_[^_]+)?(_\d+-\d+)?(_\d+)?|.+)?\.xml$/;
+export const JUNIT_RE = /.*junit.*\.xml$/;
 ```
 
 Discovery = full recursive GCS listing of the build prefix, filtered by this regex. No per-job candidate paths, no directory shortcuts — a job rename or new artifact layout changes nothing.
 
-Key: `playwright-standard-junit.xml` does **not** match (basename starts with `playwright-`). This is intentional — that file has already collapsed retries and hides all flakes. `junit-playwright.xml` matches and retains raw retry attempts.
+`playwright-standard-junit.xml` **does** match, alongside `junit-playwright.xml`. The two describe the same suites, but the standard file has already collapsed retries and so reports zero flakes. `resolveSuitesAcrossFiles` in [analyze.ts](src/lib/ci/analyze.ts) keeps, per suite name, the copy whose cases recorded the most attempts — the retry-preserving one. Relying on the sorted filename order instead would make the flake rate depend on a filename.
+
+Within a single file, `mergeSuitesByName` in [junit.ts](src/lib/ci/junit.ts) unions `<testsuite>` elements that share a name. jest emits one element per test file, so two files with the same top-level `describe()` text collide (14 such collisions in the frontend job); every consumer indexes suites by name, so an unmerged duplicate is invisible.
 
 Cost per cold build: ~4.5 s, 10,000 objects, 11 GCS pages. Cached immutably after first fetch.
 
@@ -143,7 +151,7 @@ Join semantics ([aggregate.ts](src/lib/ci/aggregate.ts)): `SuiteStat.qeAgent.ana
 
 Prompts ([qePrompt.ts](src/lib/jira/qePrompt.ts)): suites with patches get an artifact section in both the single and bulk triage prompts — patch runs deduplicated by content, newest first, first 3 distinct patches inlined as diffs, the rest as GCS links. A dedicated step instructs the agent to **ask the user** whether to aggregate the artifacts, suggest a fix, and open a PR (always a new PR against `main`, referencing the OCPBUGS bug and failing runs, stating the verification status). Step numbering shifts by one when patches are present.
 
-The `runresult` cache key is `v2` — v1 entries predate `qeAgent` and are ignored, forcing a one-time re-download of cached runs.
+The `runresult` cache key is `v3` — v1 entries predate `qeAgent` and v2 entries carry shadowed duplicate suites, so both are ignored, forcing a one-time re-download of cached runs.
 
 ### Filter-bar switches and the bulk prompt
 

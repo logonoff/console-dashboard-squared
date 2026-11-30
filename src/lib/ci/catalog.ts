@@ -16,12 +16,16 @@ import {
 } from "./repository";
 import type { BranchEntry, JobRef } from "./types";
 
-function parseSemver(branch: string): [number, number] {
-  const m = /^release-(?<major>\d+)\.(?<minor>\d+)$/.exec(branch);
-  if (m?.groups) {
-    return [Number(m.groups.major), Number(m.groups.minor)];
-  }
-  return [Infinity, Infinity]; // "main" sorts last → placed first after reverse
+/** Page cap for the last-run scan — 20 000 runs is far beyond any retention. */
+const JOB_LAST_RUN_MAX_PAGES = 20;
+
+/**
+ * Numeric parts of a `release-X.Y` branch name. Only ever called on names
+ * `branchJobRE` already matched, and only after `main` has been ordered out.
+ */
+function releaseTuple(branch: string): [number, number] {
+  const [major, minor] = branch.slice("release-".length).split(".");
+  return [Number(major), Number(minor)];
 }
 
 export async function fetchCatalog(repo: Repository): Promise<BranchEntry[]> {
@@ -41,7 +45,9 @@ export async function fetchCatalog(repo: Repository): Promise<BranchEntry[]> {
     });
 
     for (const pfx of page.prefixes) {
-      const segment = pfx.replace(/\/$/, "").split("/").pop() ?? "";
+      const segments = pfx.replace(/\/$/, "").split("/");
+      // oxlint-disable-next-line unicorn/prefer-at -- .at() widens to string | undefined, adding a fallback branch that split() can never reach
+      const segment = segments[segments.length - 1];
       const m = segment.match(branchJobPattern);
       if (!m) {
         continue;
@@ -70,8 +76,8 @@ export async function fetchCatalog(repo: Repository): Promise<BranchEntry[]> {
     if (b === "main") {
       return 1;
     }
-    const [aMaj, aMin] = parseSemver(a);
-    const [bMaj, bMin] = parseSemver(b);
+    const [aMaj, aMin] = releaseTuple(a);
+    const [bMaj, bMin] = releaseTuple(b);
     return bMaj - aMaj || bMin - aMin;
   });
 
@@ -88,18 +94,29 @@ export async function fetchCatalog(repo: Repository): Promise<BranchEntry[]> {
  */
 export async function fetchJobLastRun(jobName: string): Promise<string | null> {
   try {
-    const page = await gcsListPage({
-      prefix: `pr-logs/directory/${jobName}/`,
-      fields: "items(updated),nextPageToken",
-      maxResults: 1000,
-    });
-    // Items are not sorted by updated — find the max
+    // GCS lists lexicographically and the entries are fixed-width 19-digit
+    // build IDs, so page 1 holds the OLDEST runs. Reading only it would report
+    // a months-old date for any job whose retained history exceeds a page, and
+    // ControlBar would badge a busy job as stale.
+    let pageToken: string | undefined;
+    let pages = 0;
     let latest: string | null = null;
-    for (const item of page.items) {
-      if (item.updated && (!latest || item.updated > latest)) {
-        latest = item.updated;
+    do {
+      const page = await gcsListPage({
+        prefix: `pr-logs/directory/${jobName}/`,
+        fields: "items(updated),nextPageToken",
+        maxResults: 1000,
+        pageToken,
+      });
+      // Items are not sorted by updated — find the max
+      for (const item of page.items) {
+        if (item.updated && (!latest || item.updated > latest)) {
+          latest = item.updated;
+        }
       }
-    }
+      pageToken = page.nextPageToken;
+      pages += 1;
+    } while (pageToken && pages < JOB_LAST_RUN_MAX_PAGES);
     return latest;
   } catch {
     return null;

@@ -144,6 +144,15 @@ describe("CRP timing availability", () => {
     expect(new Set(jobs).size).toBe(2);
   });
 
+  it("probes nothing when the signal is aborted before the first batch", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      checkCrpTimingAvailability([build()], controller.signal),
+    ).resolves.toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("does not treat aborted responses as evidence of available data", async () => {
     const controller = new AbortController();
     fetchMock.mockImplementation(() => {

@@ -24,6 +24,12 @@ const execFileAsync = promisify(execFile);
 const GCLOUD_TIMEOUT_MS = 10_000;
 /** gcloud tokens last ~1 h; re-mint well before that. */
 const TOKEN_TTL_MS = 45 * 60 * 1000;
+/**
+ * How long a failed mint is remembered. Without it every GCS request forks a
+ * `gcloud` subprocess with a 10 s timeout — ~150 of them for one /api/analyze
+ * batch — for a bucket that is public and needs no token at all.
+ */
+const MINT_FAILURE_BACKOFF_MS = 60_000;
 
 interface CachedToken {
   token: string;
@@ -33,6 +39,8 @@ interface CachedToken {
 let cached: CachedToken | null = null;
 let inFlight: Promise<string | null> | null = null;
 let gcloudUnavailable = false;
+let retryMintAfterMs = 0;
+let envTokenRejected = false;
 
 async function mintFromGcloud(): Promise<string | null> {
   if (gcloudUnavailable) {
@@ -50,8 +58,12 @@ async function mintFromGcloud(): Promise<string | null> {
     return token.length > 0 ? token : null;
   } catch (err) {
     // ENOENT means gcloud is not installed — stop retrying it every request.
+    // Any other failure (no active account, exit 1) backs off for a while:
+    // err.code is the exit status there, not "ENOENT".
     if ((err as NodeJS.ErrnoException).code === "ENOENT") {
       gcloudUnavailable = true;
+    } else {
+      retryMintAfterMs = Date.now() + MINT_FAILURE_BACKOFF_MS;
     }
     return null;
   }
@@ -64,12 +76,15 @@ async function mintFromGcloud(): Promise<string | null> {
  */
 export async function getGoogleAccessToken(): Promise<string | null> {
   const fromEnv = process.env.GOOGLE_ACCESS_TOKEN?.trim();
-  if (fromEnv) {
+  if (fromEnv && !envTokenRejected) {
     return fromEnv;
   }
 
   if (cached && Date.now() < cached.expiresAtMs) {
     return cached.token;
+  }
+  if (Date.now() < retryMintAfterMs) {
+    return null;
   }
   if (inFlight) {
     return inFlight;
@@ -78,6 +93,9 @@ export async function getGoogleAccessToken(): Promise<string | null> {
   inFlight = (async () => {
     const token = await mintFromGcloud();
     cached = token ? { token, expiresAtMs: Date.now() + TOKEN_TTL_MS } : null;
+    if (token) {
+      retryMintAfterMs = 0;
+    }
     return token;
   })().finally(() => {
     inFlight = null;
@@ -86,7 +104,26 @@ export async function getGoogleAccessToken(): Promise<string | null> {
   return inFlight;
 }
 
-/** Drop the cached token so the next call re-mints. Used after a 401. */
+/**
+ * Drop the rejected token so the next call re-mints. Used after a 401.
+ *
+ * A GOOGLE_ACCESS_TOKEN cannot be re-minted, so it is marked rejected instead:
+ * re-sending it would spend the remaining retries on the identical 401.
+ */
 export function invalidateGoogleAccessToken(): void {
+  if (cached) {
+    cached = null;
+  } else if (process.env.GOOGLE_ACCESS_TOKEN?.trim()) {
+    envTokenRejected = true;
+  }
+  retryMintAfterMs = 0;
+}
+
+/** Reset every cached credential decision. Test-only. */
+export function resetGoogleAuthState(): void {
   cached = null;
+  inFlight = null;
+  gcloudUnavailable = false;
+  retryMintAfterMs = 0;
+  envTokenRejected = false;
 }

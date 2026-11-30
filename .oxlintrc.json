@@ -164,7 +164,7 @@
       }
     },
     {
-      "files": ["src/**/*.test.ts"],
+      "files": ["src/**/*.test.ts", "src/**/*.test.tsx", "src/testing/**"],
       "rules": {
         "typescript/no-non-null-assertion": "off"
       }
