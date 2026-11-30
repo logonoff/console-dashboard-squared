@@ -31,7 +31,7 @@ Read-only dashboard for analyzing flaky/failing junit test suites across OpenShi
 - **React 19**, TypeScript ^7, strict mode
 - **PatternFly 6.6.1** — `@patternfly/react-core`, `@patternfly/react-icons`, `@patternfly/patternfly` (CSS), `@patternfly/react-styles`. `@patternfly/react-charts` 8.6.1 uses its ECharts entry point with the `echarts` peer installed; timing charts load on demand.
 - **`fast-xml-parser` v5** — junit parsing, zero runtime deps, Vercel-safe
-- **vitest v5** — unit tests (`pnpm test`; `NET=1 pnpm test` enables network-gated tests)
+- **vitest v5** — unit tests (`pnpm test`; `NET=1 pnpm test` enables network-gated tests). Coverage is gated at 100% on statements, branches, functions and lines (`pnpm test:coverage`), enforced in CI.
 - **Oxlint 1.95 / Oxfmt 0.80** — lint/format (`pnpm lint` / `pnpm format`). No ESLint.
 
 ## Next.js 16 conventions — must know
@@ -230,6 +230,7 @@ pnpm build        # production build
 pnpm lint         # oxlint
 pnpm format       # oxfmt (writes in place)
 pnpm test         # vitest (offline, uses fixtures)
+pnpm test:coverage # vitest + v8 coverage; fails below the 100% thresholds in vitest.config.ts
 NET=1 pnpm test   # + network-gated integration tests
 ```
 

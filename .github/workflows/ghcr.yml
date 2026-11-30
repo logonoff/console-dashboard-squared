@@ -27,8 +27,10 @@ jobs:
       - name: Lint (oxlint)
         run: pnpm lint
 
-      - name: Unit tests (vitest)
-        run: pnpm test
+      # Fails the build when coverage drops below the 100% thresholds
+      # configured in vitest.config.ts.
+      - name: Unit tests and coverage gate (vitest)
+        run: pnpm test:coverage
 
   docker_publish:
     needs: quality

@@ -32,6 +32,7 @@ pnpm build        # production build
 pnpm lint         # oxlint
 pnpm format       # oxfmt (writes in place)
 pnpm test         # vitest (offline, uses fixtures)
+pnpm test:coverage # vitest + v8 coverage; fails below the 100% thresholds in vitest.config.ts
 NET=1 pnpm test   # + network-gated integration tests
 ```
 

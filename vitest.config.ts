@@ -20,6 +20,15 @@ export default defineConfig({
         "src/lib/ci/__fixtures__/**",
       ],
       reporter: ["text", "html"],
+      // The gate. `include` above lists files whether or not a test imports
+      // them, so adding an untested module fails the run rather than leaving
+      // the percentage untouched.
+      thresholds: {
+        statements: 100,
+        branches: 100,
+        functions: 100,
+        lines: 100,
+      },
     },
   },
 });
