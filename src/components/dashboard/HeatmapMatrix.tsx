@@ -6,6 +6,13 @@ import type { Analysis, SuiteStat } from "@/lib/ci/types";
 import { HeatmapCell } from "./HeatmapCell";
 import styles from "./heatmap.module.css";
 
+/** Last path segment of a spec path; split() always yields at least one. */
+function basename(name: string): string {
+  const segments = name.split("/");
+  // oxlint-disable-next-line unicorn/prefer-at -- .at() widens to string | undefined, adding a fallback branch split() can never reach
+  return segments[segments.length - 1];
+}
+
 interface Props {
   analysis: Analysis;
   metric: "unhealthyRate" | "failureRate" | "flakeRate";
@@ -121,7 +128,7 @@ export function HeatmapMatrix({
                 }}
                 tabIndex={0}
               >
-                {suite.name.split("/").pop() ?? suite.name}
+                {basename(suite.name)}
               </div>
             </Tooltip>
             {/* Rate column */}

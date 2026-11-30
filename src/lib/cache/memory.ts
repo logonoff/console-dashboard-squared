@@ -60,14 +60,12 @@ export class MemoryTier implements CacheTier {
   }
 
   private evict(): void {
-    // Evict oldest entries until under both caps
-    const iter = this.map.entries();
-    while (this.map.size > MAX_ENTRIES || this.totalBytes > MAX_BYTES) {
-      const next = iter.next();
-      if (next.done) {
-        break;
+    // Oldest first — Map iterates in insertion order and `set` re-inserts on
+    // access, so the head of the iteration is the least recently used.
+    for (const [key, val] of this.map) {
+      if (this.map.size <= MAX_ENTRIES && this.totalBytes <= MAX_BYTES) {
+        return;
       }
-      const [key, val] = next.value;
       this.totalBytes -= val.bytes;
       this.map.delete(key);
     }

@@ -23,6 +23,7 @@
  */
 
 import { gcsGetText } from "./gcs";
+import { errorMessage } from "./params";
 import type { QeAgentResultFields, QeAgentRunArtifacts } from "./types";
 
 /** Directory marker for console QE-agent artifacts within a run listing. */
@@ -32,9 +33,12 @@ const MANIFEST_FILENAME = "console-flake-result.json";
 const ANALYSIS_FILENAME = "console-flake-analysis.md";
 const EVIDENCE_DIRNAME = "console-flake-evidence";
 
+/**
+ * Directory of a manifest path. Only ever called on a path that matched
+ * QE_AGENT_DIR_MARKER, so it always contains a separator.
+ */
 function dirname(p: string): string {
-  const i = p.lastIndexOf("/");
-  return i === -1 ? "" : p.slice(0, i);
+  return p.slice(0, p.lastIndexOf("/"));
 }
 
 function str(v: unknown): string | null {
@@ -146,8 +150,10 @@ export async function fetchQeAgentArtifacts(
   try {
     json = JSON.parse(manifestText);
   } catch (err) {
+    // JSON.parse only ever throws SyntaxError, so errorMessage's non-Error
+    // arm is covered by its own tests rather than duplicated here.
     throw new Error(
-      `Invalid QE-agent manifest JSON at ${manifestPath}: ${err instanceof Error ? err.message : String(err)}`,
+      `Invalid QE-agent manifest JSON at ${manifestPath}: ${errorMessage(err)}`,
       { cause: err },
     );
   }

@@ -19,18 +19,23 @@ export function ShareGraphButton({
   } | null>(null);
   const current = feedback?.path === path ? feedback : null;
 
-  async function copyUrl() {
-    if (!path) {
-      return;
-    }
-    const url = new URL(path, window.location.origin).href;
+  async function copyUrl(target: string) {
+    const url = new URL(target, window.location.origin).href;
     try {
       await navigator.clipboard.writeText(url);
-      setFeedback({ path, copied: true, url });
+      setFeedback({ path: target, copied: true, url });
     } catch {
-      setFeedback({ path, copied: false, url });
+      setFeedback({ path: target, copied: false, url });
     }
   }
+
+  // Undefined rather than a guarded handler: the button is disabled without a
+  // path, so a null check inside the handler could never run.
+  const onShare = path
+    ? () => {
+        void copyUrl(path);
+      }
+    : undefined;
 
   return (
     <div className={styles.shareAction}>
@@ -41,9 +46,7 @@ export function ShareGraphButton({
         aria-label={label}
         title="Copy the SVG API URL"
         isDisabled={!path}
-        onClick={() => {
-          void copyUrl();
-        }}
+        onClick={onShare}
       >
         Share
       </Button>

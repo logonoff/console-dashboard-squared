@@ -5,7 +5,6 @@ import { Button, Label, Tooltip } from "@patternfly/react-core";
 import { RhUiExternalLinkIcon } from "@patternfly/react-icons";
 import {
   InnerScrollContainer,
-  type ISortBy,
   OuterScrollContainer,
   Table,
   Tbody,
@@ -21,7 +20,14 @@ import {
   isCiStepSuite,
   isLowSampleSuite,
 } from "@/lib/ci/suiteFilters";
-import type { Analysis, SuiteStat } from "@/lib/ci/types";
+import type { Analysis, QeAgentSuiteInfo, SuiteStat } from "@/lib/ci/types";
+
+/** Last path segment of a spec path; split() always yields at least one. */
+function basename(name: string): string {
+  const segments = name.split("/");
+  // oxlint-disable-next-line unicorn/prefer-at -- .at() widens to string | undefined, adding a fallback branch split() can never reach
+  return segments[segments.length - 1];
+}
 
 interface Props {
   analysis: Analysis;
@@ -78,11 +84,7 @@ function rateToLabel(rate: number): string {
  * suite in ≥1 run, "QE-analyzed" (blue) when the agent analyzed it without
  * proposing a fix for it. Null when the suite has no QE-agent data.
  */
-function QeAgentBadge({ suite }: { suite: SuiteStat }) {
-  const qe = suite.qeAgent;
-  if (!qe) {
-    return null;
-  }
+function QeAgentBadge({ qe }: { qe: QeAgentSuiteInfo }) {
   if (qe.patchRuns > 0) {
     const statuses = [
       ...new Set(
@@ -115,17 +117,17 @@ function QeAgentBadge({ suite }: { suite: SuiteStat }) {
   );
 }
 
-function indexToCol(i: number): SortCol {
-  const map: Record<number, SortCol> = {
-    0: "name",
-    2: "rate",
-    4: "runs",
-    5: "failed",
-    6: "flaked",
-    7: "prs",
-  };
-  return map[i] ?? "rate";
-}
+/** Sortable column indices, in the order the header renders them. */
+const SORT_COLUMNS = {
+  0: "name",
+  2: "rate",
+  4: "runs",
+  5: "failed",
+  6: "flaked",
+  7: "prs",
+} as const satisfies Record<number, SortCol>;
+
+type SortIndex = keyof typeof SORT_COLUMNS;
 
 export function HeatmapTable({
   analysis,
@@ -136,15 +138,17 @@ export function HeatmapTable({
   onlyQeAgentFixes,
   onSelectSuite,
 }: Props) {
-  const [sortBy, setSortBy] = useState<ISortBy>({
-    index: 2,
-    direction: "desc",
-  });
+  // Narrower than ISortBy: both fields are always set here, so neither needs
+  // a fallback at the point of use.
+  const [sortBy, setSortBy] = useState<{
+    index: SortIndex;
+    direction: "asc" | "desc";
+  }>({ index: 2, direction: "desc" });
 
   const getRate = (s: SuiteStat) => s[metric];
 
-  const sortCol = indexToCol(sortBy.index ?? 2);
-  const sortDir = sortBy.direction ?? "desc";
+  const sortCol: SortCol = SORT_COLUMNS[sortBy.index];
+  const sortDir = sortBy.direction;
 
   const rows = analysis.suites
     .filter((s) => {
@@ -184,7 +188,9 @@ export function HeatmapTable({
     });
 
   function onSort(_: React.MouseEvent, colIdx: number, dir: "asc" | "desc") {
-    setSortBy({ index: colIdx, direction: dir });
+    // PatternFly types colIdx as number; only the six mapped headers carry a
+    // sort control, so the cast narrows to the indices that can arrive.
+    setSortBy({ index: colIdx as SortIndex, direction: dir });
   }
 
   const metricLabel =
@@ -324,11 +330,11 @@ export function HeatmapTable({
                         onSelectSuite(suite);
                       }}
                     >
-                      {suite.name.split("/").pop() ?? suite.name}
+                      {basename(suite.name)}
                     </Button>
                     {suite.qeAgent && (
                       <span style={{ marginLeft: 6 }}>
-                        <QeAgentBadge suite={suite} />
+                        <QeAgentBadge qe={suite.qeAgent} />
                       </span>
                     )}
                     {suite.name.includes("/") && (

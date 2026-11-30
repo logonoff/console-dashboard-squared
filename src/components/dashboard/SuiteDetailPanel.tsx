@@ -33,6 +33,13 @@ import type {
 } from "@/lib/ci/types";
 import { BugPromptPanel } from "./BugPromptPanel";
 
+/** Last path segment of a spec path; split() always yields at least one. */
+function basename(name: string): string {
+  const segments = name.split("/");
+  // oxlint-disable-next-line unicorn/prefer-at -- .at() widens to string | undefined, adding a fallback branch split() can never reach
+  return segments[segments.length - 1];
+}
+
 interface Props {
   suite: SuiteStat;
   analysis: Analysis;
@@ -253,7 +260,7 @@ export function SuiteDetailPanel({
         <Flex direction={{ default: "column" }} gap={{ default: "gapXs" }}>
           <FlexItem>
             <Title headingLevel="h3" size="md">
-              {suite.name.split("/").pop() ?? suite.name}
+              {basename(suite.name)}
             </Title>
           </FlexItem>
           <FlexItem>

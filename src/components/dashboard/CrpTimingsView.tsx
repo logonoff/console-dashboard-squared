@@ -28,7 +28,7 @@ import {
 } from "echarts/components";
 import { use as registerCharts } from "echarts/core";
 import { SVGRenderer } from "echarts/renderers";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   timingAttemptLabel as attemptLabel,
   crpChartRows,
@@ -59,10 +59,12 @@ function TimingChart({
   option: ChartsOptionProps;
   label: string;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
+  // A callback ref rather than useRef: the element is state, so the observer
+  // effect re-runs if the container is replaced, and the first render (before
+  // the ref is attached) is an ordinary null pass rather than a dead guard.
+  const [element, setElement] = useState<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(0);
   useEffect(() => {
-    const element = ref.current;
     if (!element) {
       return () => {};
     }
@@ -73,10 +75,15 @@ function TimingChart({
     return () => {
       observer.disconnect();
     };
-  }, []);
+  }, [element]);
   return (
-    // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- ECharts renders the chart into this container; a real <img> would lose interactivity
-    <div ref={ref} className={styles.chart} role="img" aria-label={label}>
+    <div
+      ref={setElement}
+      className={styles.chart}
+      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- ECharts renders the chart into this container; a real <img> would lose interactivity
+      role="img"
+      aria-label={label}
+    >
       {width > 0 && (
         <Charts
           option={option}
