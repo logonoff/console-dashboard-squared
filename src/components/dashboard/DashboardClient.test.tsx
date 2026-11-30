@@ -35,6 +35,7 @@ import {
   unmountAll,
 } from "@/testing/render";
 import { DashboardClient } from "./DashboardClient";
+import { defined } from "@/testing/defined";
 
 // The timings view is code-split; ECharts cannot lay out under jsdom.
 vi.mock(import("@patternfly/react-charts/echarts"), () => ({
@@ -801,7 +802,7 @@ describe("suite drawer", () => {
     const qeTab = queryAll("button.pf-v6-c-tabs__link").find(
       (element) => text(element) === "QE agent",
     );
-    click(qeTab!);
+    click(defined(qeTab, "QE agent tab"));
     expect(text(query("section[role='tabpanel']:not([hidden])"))).toContain(
       "The QE agent analyzed this suite",
     );

@@ -15,6 +15,7 @@ import type {
   SuiteResult,
   DevVersionResult,
 } from "./types";
+import { defined } from "@/testing/defined";
 
 const TEST_REPO = REPOSITORIES["openshift/console"];
 
@@ -165,14 +166,15 @@ describe("parseJunit — playwright (golden)", () => {
   });
   it("counts <error> element as a failure in key-value.spec.ts", () => {
     const suite = suites.find((s) => s.name.includes("key-value.spec.ts"));
-    expect(suite).toBeDefined();
     // The case with <error> had a retry that passed — it shows up as flaked, not failed
-    const matched = suite!.cases.find((tc) =>
-      tc.name.includes("creates a key/value secret w"),
+    const matched = defined(
+      defined(suite, "suite").cases.find((tc) =>
+        tc.name.includes("creates a key/value secret w"),
+      ),
+      "retried case",
     );
-    expect(matched).toBeDefined();
-    expect(matched!.flaked).toBe(true);
-    expect(matched!.attempts).toBe(2);
+    expect(matched.flaked).toBe(true);
+    expect(matched.attempts).toBe(2);
   });
   it("the 8 flake groups are all FAIL→PASS in document order", () => {
     const flakedSuites = [
@@ -187,8 +189,9 @@ describe("parseJunit — playwright (golden)", () => {
     ];
     for (const suiteName of flakedSuites) {
       const suite = suites.find((s) => s.name === suiteName);
-      expect(suite, `suite ${suiteName} not found`).toBeDefined();
-      const flaked = suite!.cases.filter((c) => c.flaked);
+      const flaked = defined(suite, `suite ${suiteName}`).cases.filter(
+        (c) => c.flaked,
+      );
       expect(
         flaked.length,
         `expected >=1 flake in ${suiteName}`,
@@ -240,9 +243,11 @@ describe("parseJunit — junit_operator (ci-operator step graph)", () => {
     expect(suites.length).toBeGreaterThan(0);
   });
   it("marks step graph suite as ci-operator origin", () => {
-    const sg = suites.find((s) => s.name === "step graph");
-    expect(sg).toBeDefined();
-    expect(sg!.origin).toBe("ci-operator");
+    const sg = defined(
+      suites.find((s) => s.name === "step graph"),
+      "step graph suite",
+    );
+    expect(sg.origin).toBe("ci-operator");
   });
 });
 

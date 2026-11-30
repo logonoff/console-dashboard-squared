@@ -18,6 +18,7 @@ import {
 } from "@/testing/fixtures";
 import { actionableSuites, generateBulkTriagePrompt } from "./bulkPrompt";
 import { generateBugPrompt } from "./prompt";
+import { defined } from "@/testing/defined";
 
 const repo = REPOSITORIES["openshift/console"];
 const job: JobRef = {
@@ -123,7 +124,7 @@ describe("generateBugPrompt with QE-agent patches", () => {
     expect(suiteStat?.qeAgent?.patchRuns).toBe(1);
     const { markdown } = generateBugPrompt({
       analysis,
-      suite: suiteStat!,
+      suite: defined(suiteStat, `suite ${SUITE}`),
       devVersion,
       repo,
     });

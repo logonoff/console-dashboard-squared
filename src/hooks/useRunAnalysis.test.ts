@@ -6,6 +6,7 @@ import { REPOSITORIES } from "@/lib/ci/repository";
 import type { Analysis, Build, JobRef, RunResult } from "@/lib/ci/types";
 import { flush, flushAsync, renderHook, unmountAll } from "@/testing/render";
 import { useRunAnalysis } from "./useRunAnalysis";
+import { defined } from "@/testing/defined";
 
 vi.mock(import("@/lib/ci/aggregate"), () => ({
   aggregate: vi.fn<typeof aggregate>(),
@@ -87,7 +88,7 @@ const fetchMock = vi.fn<typeof fetch>();
 /** The AbortSignal handed to the n-th `/api/analyze` call. */
 function signalOf(call: number): AbortSignal {
   const [, init] = fetchMock.mock.calls[call];
-  return init!.signal!;
+  return defined(defined(init, `call ${call} init`).signal, "signal");
 }
 
 beforeEach(() => {

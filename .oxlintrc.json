@@ -153,32 +153,5 @@
     "vitest/prefer-to-be-truthy": "off", // Contradicts prefer-strict-boolean-matchers; toBe(true) asserts the exact boolean
     "vitest/prefer-to-be-falsy": "off", // Contradicts prefer-strict-boolean-matchers; toBe(false) asserts the exact boolean
     "eslint/no-console": "off" // Server-side operational warnings (cache self-disable, dev-version fallback) are logged deliberately
-  },
-  "overrides": [
-    {
-      // async signatures conform to the CacheTier interface; the tier is
-      // trivially synchronous inside:
-      "files": ["src/lib/cache/memory.ts"],
-      "rules": {
-        "typescript/require-await": "off"
-      }
-    },
-    {
-      "files": ["src/**/*.test.ts", "src/**/*.test.tsx", "src/testing/**"],
-      "rules": {
-        "typescript/no-non-null-assertion": "off"
-      }
-    },
-    {
-      // CSS-grid heatmaps: rows are display:contents divs; real table markup
-      // would break the sticky header/column layout. ARIA roles are intentional.
-      "files": [
-        "src/components/dashboard/HeatmapMatrix.tsx",
-        "src/components/dashboard/HeatmapGrid.tsx"
-      ],
-      "rules": {
-        "jsx-a11y/prefer-tag-over-role": "off"
-      }
-    }
-  ]
+  }
 }

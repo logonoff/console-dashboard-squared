@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CRP_TEST_PREFIX, fetchCrpTimings, parseCrpBuild } from "./crp";
 import { parseCrpTimings, summarizeTiming, timingDuration } from "./crpTimings";
 import { gcsGetText, gcsListAll } from "./gcs";
+import { defined } from "@/testing/defined";
 
 vi.mock(import("./gcs"), () => ({
   gcsGetText: vi.fn<typeof gcsGetText>(),
@@ -42,10 +43,10 @@ describe("CRP timing parsing and statistics", () => {
     expect(loads.map((load) => timingDuration(load, "sum"))).toStrictEqual([
       2196.2999999998137, 2570.099999999162, 2155.9000000003725,
     ]);
-    const summary = summarizeTiming(
-      { retry: 1, sourcePath: "fixture", loads },
-      "sum",
-    )!;
+    const summary = defined(
+      summarizeTiming({ retry: 1, sourcePath: "fixture", loads }, "sum"),
+      "timing summary",
+    );
     expect(summary.count).toBe(3);
     expect(summary.mean).toBeCloseTo(2307.433333333);
     expect(summary.min).toBeCloseTo(2155.9);

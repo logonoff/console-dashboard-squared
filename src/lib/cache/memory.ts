@@ -3,6 +3,9 @@
  *
  * Eviction policy: LRU by insertion order (delete + re-insert on access).
  * Two caps: max entry count and approx byte size (via JSON.stringify length).
+ *
+ * The tier is synchronous inside; the methods return resolved promises rather
+ * than being `async` so they satisfy CacheTier without claiming to await.
  */
 
 import type { CacheEntry, CacheTier } from "./index";
@@ -18,18 +21,17 @@ export class MemoryTier implements CacheTier {
   >();
   private totalBytes = 0;
 
-  async get<T>(key: string): Promise<CacheEntry<T> | undefined> {
+  get<T>(key: string): Promise<CacheEntry<T> | undefined> {
     const hit = this.map.get(key);
-    if (!hit) {
-      return undefined;
+    if (hit) {
+      // LRU: move to end
+      this.map.delete(key);
+      this.map.set(key, hit);
     }
-    // LRU: move to end
-    this.map.delete(key);
-    this.map.set(key, hit);
-    return hit.entry as CacheEntry<T>;
+    return Promise.resolve(hit?.entry as CacheEntry<T> | undefined);
   }
 
-  async set<T>(key: string, entry: CacheEntry<T>): Promise<void> {
+  set<T>(key: string, entry: CacheEntry<T>): Promise<void> {
     // Remove old entry bytes
     const old = this.map.get(key);
     if (old) {
@@ -40,23 +42,26 @@ export class MemoryTier implements CacheTier {
     this.map.set(key, { entry, bytes });
     this.totalBytes += bytes;
     this.evict();
+    return Promise.resolve();
   }
 
-  async delete(key: string): Promise<void> {
+  delete(key: string): Promise<void> {
     const old = this.map.get(key);
     if (old) {
       this.totalBytes -= old.bytes;
       this.map.delete(key);
     }
+    return Promise.resolve();
   }
 
-  async clearPrefix(prefix: string): Promise<void> {
+  clearPrefix(prefix: string): Promise<void> {
     for (const [key, val] of this.map.entries()) {
       if (key.startsWith(prefix)) {
         this.totalBytes -= val.bytes;
         this.map.delete(key);
       }
     }
+    return Promise.resolve();
   }
 
   private evict(): void {
